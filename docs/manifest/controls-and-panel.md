@@ -39,7 +39,7 @@ O painel (`panel`) descreve a UI que o plugin gera no dock. Implementação: [ar
 | `default` | valor | Valor inicial |
 | `tooltip` | string | Dica |
 
-A `key` é usada pelo WebSocket (`set`) e para persistir valores.
+A `key` é usada pelo WebSocket (`set`) e para persistir valores. Atualmente, alterações em controles com `bind` são aplicadas imediatamente na cena no próximo tick; o suporte a aplicação adiada (`commit` via `actions`, [ADR 0008](../decisions/0008-acoes-declarativas-condicionais-sem-script.md)) está previsto no backlog pós-0.1.
 
 ## Tipos
 

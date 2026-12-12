@@ -26,5 +26,6 @@ Cada ADR registra **uma** decisão: contexto, decisão, consequências e alterna
 | [0005](0005-vendor-api-do-obs-websocket.md) | Controle remoto via vendor API do obs-websocket | Aceita |
 | [0006](0006-clips-com-triggers.md) | Animações como clips com triggers | Aceita |
 | [0007](0007-fila-de-comandos-e-engine-unico.md) | Fila de comandos e Engine como API única | Aceita |
+| [0008](0008-acoes-declarativas-condicionais-sem-script.md) | Ações declarativas condicionais em vez de linguagem de script | Aceita |
 
-Próximo número livre: **0008**.
+Próximo número livre: **0009**.

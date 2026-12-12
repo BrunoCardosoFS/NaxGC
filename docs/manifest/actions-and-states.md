@@ -52,7 +52,7 @@ Não são obrigatórias, mas painel e documentação assumem esses nomes nos exe
 ## Padrões úteis
 
 - **Reset duro**: `{ "set": "offair" }` como ação `reset`.
-- **Trocar texto no ar**: hoje a troca é seca (o `Set` do texto vale no mesmo tick). Para uma transição suave, crie uma ação que toque um clip de saída do texto, aguarde (`delay`), e só então envie o novo texto pelo painel/WebSocket. Suporte declarativo (`onChange`) está no backlog.
+- **Trocar texto no ar**: hoje a troca é seca (o `Set` do texto vale no mesmo tick). Para uma transição suave, crie uma ação que toque um clip de saída do texto, aguarde (`delay`), e só então envie o novo texto pelo painel/WebSocket. A evolução declarativa para esse fluxo (`if`/`else`, encadeamento `after` e aplicação adiada de controles — [ADR 0008](../decisions/0008-acoes-declarativas-condicionais-sem-script.md)) está no backlog pós-0.1.
 - **Auto-saída**: `{ "play": "main.out", "delay": 8.0 }` ao final de `show` retira o GC após 8 s (verifique se o `hide` manual deve cancelar: use `stop` do clip correspondente).
 
 ## Validação

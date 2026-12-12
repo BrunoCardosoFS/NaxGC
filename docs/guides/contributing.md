@@ -42,4 +42,4 @@ C++17, `clang-format` do template, nomes e comentários em inglês; docs em pt-B
 
 ## Licença
 
-A definir (ver README). Contribuições seguirão a licença escolhida no M9.
+GPL v2 (ver [`LICENSE`](../../LICENSE) e [`README`](../../README.md)).

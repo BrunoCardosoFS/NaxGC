@@ -14,7 +14,7 @@ NaxGC é um plugin **nativo C++ para OBS Studio** que funciona como gerador de c
 
 Motivação: o Browser Source perdia quadros. No NaxGC a animação roda no relógio do OBS (`video_tick`), é calculada de forma determinística e desenhada na GPU.
 
-Estado atual: **pré-código**. Existem a documentação (`docs/`) e um template de exemplo (`template/`). Veja [`docs/ROADMAP.md`](docs/ROADMAP.md) para saber em que marco estamos.
+Estado atual: **dev**. Veja [`docs/ROADMAP.md`](docs/ROADMAP.md) para saber em que marco estamos.
 
 ## Fonte da verdade
 
@@ -29,14 +29,14 @@ Estado atual: **pré-código**. Existem a documentação (`docs/`) e um template
 AGENTS.md  README.md
 docs/                  # documentação (começar por docs/README.md)
 template/              # template padrão de exemplo (manifest.json, layout.svg, fonts/)
-src/                   # (a criar) código do plugin
+src/                   # código do plugin
   core/                # lógica pura, SEM dependência de OBS ou Qt: manifest, cena, animator, easing
   render/              # rasterização (lunasvg/Qt) e desenho (libobs graphics)
   obs/                 # integração com libobs: obs_source_info, settings, hotkeys
-  ui/                  # dock Qt gerado do manifest
-  ws/                  # vendor API do obs-websocket
-tests/                 # (a criar) testes do core, fixtures de manifest válidos/inválidos
-schemas/               # (a criar) JSON Schema do manifest
+  ui/                  # (a criar, M6) dock Qt gerado do manifest
+  ws/                  # (a criar, M7) vendor API do obs-websocket
+tests/                 # testes do core, fixtures de manifest válidos/inválidos e golden tests
+schemas/               # JSON Schema do manifest
 cmake/ CMakeLists.txt CMakePresets.json buildspec.json   # vindos do obs-plugintemplate
 ```
 
@@ -44,7 +44,7 @@ Regra de dependência (nunca inverter): `core` ← `render` ← `obs` / `ui` / `
 
 ## Setup, build e testes
 
-Base: [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate) (CMake presets, `buildspec.json`, CI). Os comandos abaixo valem quando o código existir; confirme os nomes dos presets em `CMakePresets.json`.
+Base: [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate) (CMake presets, `buildspec.json`, CI). Confirme os nomes dos presets em `CMakePresets.json`.
 
 ```bash
 # configurar e compilar (exemplo Linux; use o preset da sua plataforma)
@@ -95,7 +95,7 @@ ctest --preset ubuntu-x86_64 --output-on-failure
 
 - **`.gitignore` em modo *allowlist* (`/*`)**: o repositório ignora tudo por padrão na raiz e libera apenas entradas explícitas com `!`. Qualquer nova pasta ou arquivo de topo precisa ser liberado no `.gitignore`, senão o Git o ignora silenciosamente. Se a pasta `data/` for criada ou removida, reconfigure o CMake (`cmake --preset ...`) para atualizar as regras de post-build.
 - **Locale do OBS**: não usar `OBS_MODULE_USE_DEFAULT_LOCALE` enquanto o plugin não possuir arquivos `data/locale/en-US.ini` reais, para não gerar erro de carregamento de locale no log do OBS.
-- **Instalação de plugins no Windows**: o pacote gerado pelo CI (`naxgc/bin/64bit/naxgc.dll`) deve ser extraído em `%ProgramData%\obs-studio\plugins\` (`C:\ProgramData\obs-studio\plugins\naxgc\...`, pasta oculta na raiz do `C:\`).
+- **Instalação de plugins no Windows**: o pacote gerado pelo CI (`naxgc/naxgc.dll`) deve ser extraído em `%ProgramData%\obs-studio\plugins\` (`C:\ProgramData\obs-studio\plugins\naxgc\...`, pasta oculta na raiz do `C:\`).
 - **`FetchContent` e regras de `install` (`EXCLUDE_FROM_ALL`)**: dependências de terceiros baixadas via `FetchContent` (como `lunasvg`) trazem comandos `install()` próprios que herdam `CMAKE_INSTALL_PREFIX` (em builds do Ubuntu, `/usr`). É obrigatório declarar `EXCLUDE_FROM_ALL` no `FetchContent_Declare`, senão o `cmake --install` tentará gravar arquivos fora do diretório de release (`/usr/include/lunasvg.h`), falhando no CI com erro de permissão negada.
 - **`QGuiApplication` em testes unitários e CI**: nunca instanciar `QGuiApplication` como variável global ou `static` local de função. No Linux (glibc) e macOS (dyld), a destruição estática via `atexit()` dispara `SIGSEGV` ao tentar descarregar plugins QPA e caches de fontes após a saída de `main()`. Ele **deve** ser instanciado na pilha em `tests/test_main.cpp` com escopo explícito `{ ... }` antes do término de `main()`. No Linux sem display (CI), defina `QT_QPA_PLATFORM=offscreen`. No Windows, o pacote de dependências do OBS usa o driver nativo (`qwindows.dll`) e não possui `qoffscreen.dll`.
 - **RPATH e Hardened Runtime de testes no macOS**: o módulo `cmake/macos/xcode.cmake` desativa o RPATH padrão e direciona `@executable_path/../Frameworks` para o bundle `.plugin`. Executáveis de console auxiliares (como `naxgc_core_tests`) precisam ter `-rpath` apontando explicitamente para os frameworks/libs do Qt via `target_link_options` e desativar `ENABLE_HARDENED_RUNTIME`, senão o dyld falha ao carregar `QtCore.framework` no CI.

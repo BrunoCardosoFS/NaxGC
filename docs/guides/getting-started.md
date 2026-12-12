@@ -24,7 +24,7 @@ Leitura: [authoring-templates](authoring-templates.md).
 4. Rode os testes do core: [testing](testing.md).
 5. Siga [contributing](contributing.md) e o [AGENTS.md](../../AGENTS.md).
 
-## Primeira verificação do ambiente (quando houver código)
+## Primeira verificação do ambiente
 
 - O plugin compila com o preset da sua plataforma.
 - O módulo aparece no OBS (log: `[NaxGC] plugin loaded`).

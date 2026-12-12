@@ -2,7 +2,7 @@
 
 Gerador de caracteres (GC) nativo para OBS Studio, com SVG animado, painel de controle gerado automaticamente e controle remoto via obs-websocket, tudo definido por um template em JSON.
 
-> **Status:** pré-código. A documentação e o template de exemplo estão prontos; a implementação segue o [roadmap](docs/ROADMAP.md).
+> **Status:** `dev`. A evolução até a `0.1.0` (`alpha`) e `1.0.0` segue o [roadmap](docs/ROADMAP.md).
 
 ## Por que existe
 
@@ -63,9 +63,12 @@ template/          template padrão de exemplo
   manifest.json    layers, painel, estados, animações, ações
   layout.svg       visual (grupos/elementos com id)
   fonts/           fontes do template (Inter, licença OFL)
+src/               código-fonte do plugin (core, render, obs; ui e ws nos marcos M6/M7)
+tests/             testes unitários, fixtures de manifest e golden tests
+schemas/           JSON Schema do manifest (manifest.schema.json)
 ```
 
-Quando o código existir: `src/` (core, render, obs, ui, ws), `tests/`, `schemas/` — ver [`AGENTS.md`](AGENTS.md).
+Mais detalhes da organização em [`AGENTS.md`](AGENTS.md).
 
 ## Requisitos
 
@@ -83,4 +86,4 @@ Quando o código existir: `src/` (core, render, obs, ui, ws), `tests/`, `schemas
 
 ## Licença
 
-A definir. As fontes em `template/fonts/` mantêm suas próprias licenças (Inter: SIL OFL 1.1, ver `template/fonts/OFL.txt`).
+GPL v2 (ver [`LICENSE`](LICENSE)). As fontes em `template/fonts/` mantêm suas próprias licenças (Inter: SIL OFL 1.1, ver `template/fonts/OFL.txt`).

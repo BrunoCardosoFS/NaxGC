@@ -27,9 +27,9 @@ cmake --build --preset <preset>
 |---|---|
 | libobs / obs-frontend-api / Qt 6 | `buildspec.json` (template) |
 | `obs-websocket-api.h` | copiado em `third_party/obs-websocket/` |
-| nlohmann/json | `FetchContent` ou `third_party/` (versão fixada, a partir do M2) |
-| lunasvg | `FetchContent` ou `third_party/` (versão fixada, a partir do M3) |
-| doctest/Catch2 | somente testes (a partir do M2) |
+| nlohmann/json | `FetchContent` (v3.11.3, fixada no `CMakeLists.txt`) |
+| lunasvg | `FetchContent` (v2.4.1, fixada no `CMakeLists.txt`) |
+| doctest | `FetchContent` (v2.4.11, somente testes) |
 
 Toda dependência nova precisa de justificativa (ver [AGENTS.md](../../AGENTS.md)).
 
@@ -39,16 +39,12 @@ Toda dependência nova precisa de justificativa (ver [AGENTS.md](../../AGENTS.md
 |---|---|
 | `ENABLE_FRONTEND_API` | dock, hotkeys, eventos do frontend (`ON` por padrão) |
 | `ENABLE_QT` | UI e rasterização de texto (`ON` por padrão) |
-| `NAXGC_BUILD_TESTS` | testes do `core` sem OBS (a partir do M2) |
+| `NAXGC_BUILD_TESTS` | testes do `core` sem OBS (`ON` por padrão) |
 
 ## Instalar no OBS para testar
 
-- **Windows:** o OBS escaneia dois locais com estruturas diferentes:
-  1. **Pasta global de plugins externos (`%ProgramData%\obs-studio\plugins\`)** — compatível com o `.zip` gerado pelo CI e com `cmake --install`:
-     ```powershell
-     cmake --install build_x64 --prefix "C:/ProgramData/obs-studio/plugins" --config RelWithDebInfo
-     ```
-     Extrai/instala a pasta `naxgc` inteira em `C:\ProgramData\obs-studio\plugins`.
+- **Windows:** na pasta global de plugins externos (`%ProgramData%\obs-studio\plugins\`):
+  Extrai/instala a pasta `naxgc` (`naxgc/naxgc.dll` e `naxgc/data/`) em `C:\ProgramData\obs-studio\plugins`.
 - **Linux/macOS:** pasta de plugins do usuário (`~/.config/obs-studio/plugins/…`; macOS: `~/Library/Application Support/obs-studio/plugins/…`).
 - Reinicie o OBS e confira em **Ajuda → Arquivos de Log → Ver Log Atual** a mensagem `[NaxGC] plugin loaded successfully (version 0.1.0)`.
 

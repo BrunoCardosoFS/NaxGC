@@ -71,7 +71,7 @@ Configuráveis em constantes do `core`; mudanças devem ser documentadas aqui.
 
 ## JSON Schema
 
-- Arquivo: `schemas/manifest.schema.json` (a criar no M2), referenciado pelo `$schema` do template.
+- Arquivo: `schemas/manifest.schema.json`, referenciado pelo `$schema` do template.
 - Cobre a etapa 2 (estrutura). As etapas 3–6 exigem lógica e ficam no motor.
 - Uso no VS Code: com `$schema` apontando para o arquivo, há autocomplete e validação enquanto se edita.
 

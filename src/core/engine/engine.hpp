@@ -1,0 +1,159 @@
+/*
+NaxGC
+Copyright (C) 2026 Bruno Cardoso <brunocardosofs@gmail.com>
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>
+*/
+
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include "core/anim/animator.hpp"
+#include "core/engine/command_queue.hpp"
+#include "core/engine/engine_types.hpp"
+#include "core/manifest/manifest_validator.hpp"
+#include "core/scene/scene.hpp"
+#include "core/util/result.hpp"
+
+namespace naxgc {
+
+/**
+ * Single public API surface for UI, WebSocket, hotkeys, and hot reload.
+ * All external mutations enqueue Commands that execute deterministically at the start of `tick()`,
+ * on the graphics thread. State reads use immutable Snapshots published after each tick.
+ */
+class Engine {
+public:
+	using TemplateAppliedHook = std::function<void(std::shared_ptr<const LoadedTemplate>, Scene &)>;
+
+	explicit Engine(std::size_t queue_capacity = kDefaultCommandQueueCapacity);
+	~Engine();
+
+	Engine(const Engine &) = delete;
+	Engine &operator=(const Engine &) = delete;
+	Engine(Engine &&) = delete;
+	Engine &operator=(Engine &&) = delete;
+
+	// --- Template lifecycle (thread-safe) ---
+	Result<void> load_template(const std::filesystem::path &dir, PersistedControlsByTemplate persisted = {},
+				   bool preserve_current_controls = false);
+	Result<void> reload_template();
+	void clear_template();
+
+	/**
+	 * Blocks until the background loader finishes all currently pending template loads.
+	 * Intended for deterministic unit testing.
+	 */
+	void wait_for_pending_loads();
+
+	bool is_loading_template() const noexcept;
+	TemplateInfo template_info() const;
+	std::shared_ptr<const LoadedTemplate> active_template() const;
+
+	// --- Values / properties (thread-safe) ---
+	Result<void> set_control(std::string_view key, PropertyValue value, ChangeOrigin origin = ChangeOrigin::Ui);
+	Result<void> set_property(std::string_view path, PropertyValue value, ChangeOrigin origin = ChangeOrigin::Ui);
+	Result<void> set_many(const std::vector<ControlKeyValue> &items, ChangeOrigin origin = ChangeOrigin::Ui);
+	Result<void> apply_state(std::string_view state_name, ChangeOrigin origin = ChangeOrigin::State);
+	Result<void> reset_controls(ChangeOrigin origin = ChangeOrigin::Ui);
+
+	// --- Animation (thread-safe) ---
+	Result<void> run_action(std::string_view action_name, ChangeOrigin origin = ChangeOrigin::Ui);
+	Result<void> play(std::string_view clip_name);
+	Result<void> stop(std::string_view clip_name);
+	void request_reset_on_show();
+
+	// --- Reading & events (thread-safe) ---
+	std::shared_ptr<const Snapshot> snapshot() const;
+	void subscribe(EventSink *sink);
+	void unsubscribe(EventSink *sink);
+
+	// --- Graphics-thread loop (obs/ & test drivers only) ---
+	void set_template_applied_hook(TemplateAppliedHook hook);
+	void tick(float seconds);
+
+	Scene &scene() noexcept { return scene_; }
+	const Scene &scene() const noexcept { return scene_; }
+
+private:
+	struct LoadRequest {
+		uint64_t request_id{0};
+		std::filesystem::path dir;
+		PersistedControlsByTemplate persisted;
+		bool preserve_current_controls{false};
+	};
+
+	void worker_loop();
+	void publish_snapshot_unlocked();
+	void apply_loaded_template(CmdApplyLoadedTemplate &cmd);
+	void clear_active_template_on_tick();
+	void apply_control_in_tick(std::string_view key, PropertyValue val, ChangeOrigin origin, bool evaluate_now);
+	void apply_property_in_tick(std::string_view path, PropertyValue val, ChangeOrigin origin, bool evaluate_now);
+	void reset_controls_in_tick(ChangeOrigin origin);
+	void emit_event(EngineEvent ev);
+	void dispatch_pending_events();
+
+	Result<PropertyValue> validate_control_value(const Manifest &manifest, std::string_view key,
+						     PropertyValue value) const;
+	Result<PropertyValue> validate_property_value(const Manifest &manifest, std::string_view path,
+						      PropertyValue value) const;
+
+	// Graphics-thread-only state
+	std::shared_ptr<const LoadedTemplate> active_template_;
+	std::filesystem::path active_directory_;
+	Scene scene_;
+	Animator animator_;
+	TemplateAppliedHook template_applied_hook_;
+	uint64_t tick_index_{0};
+	uint64_t template_generation_{0};
+	uint64_t min_valid_request_id_{1};
+	std::vector<EngineEvent> pending_events_;
+
+	// Thread-safe queue
+	CommandQueue queue_;
+
+	// Shared published state (short mutex for shared_ptr copies and metadata)
+	mutable std::mutex state_mutex_;
+	std::shared_ptr<const LoadedTemplate> published_template_;
+	std::shared_ptr<const Snapshot> published_snapshot_;
+	std::filesystem::path last_requested_directory_;
+
+	// Event subscribers
+	mutable std::mutex sinks_mutex_;
+	std::vector<EventSink *> sinks_;
+
+	// Background worker for template loading
+	mutable std::mutex worker_mutex_;
+	std::condition_variable worker_cv_;
+	std::condition_variable idle_cv_;
+	std::optional<LoadRequest> pending_request_;
+	std::atomic<uint64_t> next_request_id_{0};
+	bool worker_busy_{false};
+	bool stop_worker_{false};
+	std::thread worker_thread_;
+};
+
+} // namespace naxgc

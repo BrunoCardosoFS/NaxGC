@@ -221,6 +221,10 @@ public:
 		return control_values_;
 	}
 
+	std::unordered_map<std::string, PropertyValue> &mutable_control_values() noexcept { return control_values_; }
+
+	void set_control_value(std::string_view key, PropertyValue value);
+
 private:
 	CanvasDef canvas_{};
 	std::vector<SceneLayer> layers_;

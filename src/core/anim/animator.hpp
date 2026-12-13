@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,9 +38,17 @@ namespace naxgc {
 
 constexpr double kDefaultMaxDt = 0.1; // 100 ms
 
+struct AnimatorEventCallbacks {
+	std::function<void(std::string_view clip_name, std::optional<std::string_view> parent_clip_name)>
+		on_clip_started;
+	std::function<void(std::string_view clip_name, bool stopped)> on_clip_finished;
+};
+
 class Animator {
 public:
 	Animator() = default;
+
+	void set_event_callbacks(AnimatorEventCallbacks callbacks) { callbacks_ = std::move(callbacks); }
 
 	/**
 	 * Binds the Animator to a manifest and Scene.
@@ -109,6 +118,9 @@ private:
 
 	// Set of property paths ("layer:prop") that had animated overrides in the previous tick
 	std::unordered_set<std::string> previously_animated_props_;
+	AnimatorEventCallbacks callbacks_{};
+
+	std::optional<std::string_view> find_clip_name_by_id(uint64_t instance_id) const noexcept;
 
 	void execute_action_step(const ActionStepDef &step, double residual_time);
 	void stop_instance_recursive(uint64_t instance_id);

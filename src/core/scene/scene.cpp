@@ -427,6 +427,11 @@ Scene Scene::from_template(const LoadedTemplate &tpl, bool apply_initial_state)
 	return scene;
 }
 
+void Scene::set_control_value(std::string_view key, PropertyValue value)
+{
+	control_values_[std::string(key)] = std::move(value);
+}
+
 const SceneLayer *Scene::find_layer(std::string_view name) const noexcept
 {
 	auto it = name_to_index_.find(std::string(name));

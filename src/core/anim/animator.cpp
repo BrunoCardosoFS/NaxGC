@@ -71,8 +71,26 @@ void Animator::reset()
 		scene_->evaluate_transforms();
 	}
 
+	if (callbacks_.on_clip_finished) {
+		for (const auto &inst : active_instances_) {
+			if (!inst->is_stopped()) {
+				callbacks_.on_clip_finished(inst->clip_name(), true);
+			}
+		}
+	}
+
 	previously_animated_props_.clear();
 	active_instances_.clear();
+}
+
+std::optional<std::string_view> Animator::find_clip_name_by_id(uint64_t instance_id) const noexcept
+{
+	for (const auto &inst : active_instances_) {
+		if (inst->id() == instance_id) {
+			return inst->clip_name();
+		}
+	}
+	return std::nullopt;
 }
 
 Result<void> Animator::play(std::string_view clip_name, double start_offset, double speed, TriggerMode mode,
@@ -110,7 +128,9 @@ Result<void> Animator::play(std::string_view clip_name, double start_offset, dou
 	const uint64_t inst_id = ++next_instance_id_;
 	auto inst = std::make_unique<ClipInstance>(inst_id, clip_def, start_offset, speed, mode, parent_id);
 
+	std::optional<std::string_view> parent_name;
 	if (parent_id.has_value()) {
+		parent_name = find_clip_name_by_id(*parent_id);
 		for (auto &existing : active_instances_) {
 			if (existing->id() == *parent_id) {
 				existing->add_child(inst_id);
@@ -121,6 +141,10 @@ Result<void> Animator::play(std::string_view clip_name, double start_offset, dou
 
 	auto initial_spawns = inst->check_initial_triggers();
 	active_instances_.push_back(std::move(inst));
+
+	if (callbacks_.on_clip_started) {
+		callbacks_.on_clip_started(clip_name, parent_name);
+	}
 
 	if (!initial_spawns.empty()) {
 		spawn_trigger_children(std::move(initial_spawns), 1);
@@ -275,7 +299,9 @@ void Animator::spawn_trigger_children(std::vector<TriggerSpawnRequest> requests,
 		auto child_inst = std::make_unique<ClipInstance>(inst_id, it->second, req.residual_time * req.speed,
 								 req.speed, req.mode, req.parent_id);
 
+		std::optional<std::string_view> parent_name;
 		if (req.parent_id != 0) {
+			parent_name = find_clip_name_by_id(req.parent_id);
 			for (auto &parent_inst : active_instances_) {
 				if (parent_inst->id() == req.parent_id) {
 					parent_inst->add_child(inst_id);
@@ -286,6 +312,10 @@ void Animator::spawn_trigger_children(std::vector<TriggerSpawnRequest> requests,
 
 		auto child_triggers = child_inst->check_initial_triggers();
 		active_instances_.push_back(std::move(child_inst));
+
+		if (callbacks_.on_clip_started) {
+			callbacks_.on_clip_started(req.clip_name, parent_name);
+		}
 
 		next_level_requests.insert(next_level_requests.end(), child_triggers.begin(), child_triggers.end());
 	}
@@ -425,6 +455,17 @@ void Animator::tick(double seconds)
 
 	// Remove finished instances and detach from parents
 	if (!finished_ids.empty()) {
+		if (callbacks_.on_clip_finished) {
+			for (uint64_t fid : finished_ids) {
+				for (const auto &inst : active_instances_) {
+					if (inst->id() == fid) {
+						callbacks_.on_clip_finished(inst->clip_name(), inst->is_stopped());
+						break;
+					}
+				}
+			}
+		}
+
 		for (uint64_t fid : finished_ids) {
 			for (auto &parent_cand : active_instances_) {
 				parent_cand->remove_child(fid);

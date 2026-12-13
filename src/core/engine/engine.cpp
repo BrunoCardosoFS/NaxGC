@@ -1,0 +1,884 @@
+/*
+NaxGC
+Copyright (C) 2026 Bruno Cardoso <brunocardosofs@gmail.com>
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>
+*/
+
+#include "core/engine/engine.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <utility>
+
+#include "core/engine/control_persistence.hpp"
+#include "core/util/color.hpp"
+
+namespace naxgc {
+
+namespace {
+
+bool split_layer_prop_path(std::string_view path, std::string_view &out_layer, std::string_view &out_prop) noexcept
+{
+	constexpr std::string_view kPrefix = "layers.";
+	if (path.rfind(kPrefix, 0) != 0) {
+		return false;
+	}
+	const std::string_view rest = path.substr(kPrefix.size());
+	const std::size_t dot = rest.find('.');
+	if (dot == std::string_view::npos || dot == 0 || dot + 1 >= rest.size()) {
+		return false;
+	}
+	out_layer = rest.substr(0, dot);
+	out_prop = rest.substr(dot + 1);
+	return out_prop.find('.') == std::string_view::npos;
+}
+
+Result<PropertyValue> coerce_property_for_manifest(const Manifest &manifest, std::string_view path, PropertyValue value)
+{
+	std::string_view layer_name;
+	std::string_view prop_name;
+	if (!split_layer_prop_path(path, layer_name, prop_name)) {
+		return Result<PropertyValue>::err(
+			Error{"NXG-R001", "invalid property path '" + std::string(path) + "'"});
+	}
+
+	auto l_it = manifest.layers.find(std::string(layer_name));
+	if (l_it == manifest.layers.end()) {
+		return Result<PropertyValue>::err(
+			Error{"NXG-R001", "layer '" + std::string(layer_name) + "' does not exist"});
+	}
+
+	auto expected = get_layer_property_kind(l_it->second.type, prop_name);
+	if (!expected.has_value()) {
+		return Result<PropertyValue>::err(Error{"NXG-R001", "property '" + std::string(prop_name) +
+									    "' does not exist on layer '" +
+									    std::string(layer_name) + "'"});
+	}
+
+	switch (*expected) {
+	case PropertyValueKind::Bool:
+		if (!std::holds_alternative<bool>(value)) {
+			return Result<PropertyValue>::err(Error{"NXG-R002", "expected boolean value"});
+		}
+		break;
+	case PropertyValueKind::Number:
+		if (const auto *d = std::get_if<double>(&value)) {
+			if (!std::isfinite(*d)) {
+				return Result<PropertyValue>::err(Error{"NXG-R002", "expected finite number value"});
+			}
+			if (prop_name == "strokeWidth" && *d < 0.0) {
+				return Result<PropertyValue>::err(
+					Error{"NXG-R002", "strokeWidth must be non-negative"});
+			}
+			if (prop_name == "size" && *d <= 0.0) {
+				return Result<PropertyValue>::err(Error{"NXG-R002", "text size must be > 0"});
+			}
+		} else {
+			return Result<PropertyValue>::err(Error{"NXG-R002", "expected finite number value"});
+		}
+		break;
+	case PropertyValueKind::String:
+		if (!std::holds_alternative<std::string>(value)) {
+			return Result<PropertyValue>::err(Error{"NXG-R002", "expected string value"});
+		}
+		break;
+	case PropertyValueKind::Color:
+		if (std::holds_alternative<Color>(value)) {
+			break;
+		}
+		if (const auto *s = std::get_if<std::string>(&value)) {
+			auto parsed = parse_color(*s);
+			if (parsed.is_ok()) {
+				value = parsed.value();
+				break;
+			}
+		}
+		return Result<PropertyValue>::err(Error{"NXG-R002", "expected color value (#RRGGBB or #RRGGBBAA)"});
+	}
+
+	return Result<PropertyValue>::ok(std::move(value));
+}
+
+std::string apply_control_to_scene(Scene &scene, const ControlDef &ctrl, const PropertyValue &val)
+{
+	std::string primary_path;
+	if (ctrl.type == ControlType::Dropdown) {
+		bool applied_state = false;
+		if (const auto *state_str = std::get_if<std::string>(&val)) {
+			for (const auto &opt : ctrl.options) {
+				if (opt.apply.has_value() && *opt.apply == *state_str) {
+					scene.apply_state(*opt.apply);
+					applied_state = true;
+					break;
+				}
+			}
+		}
+		if (!applied_state) {
+			for (const std::string &bind : ctrl.binds) {
+				scene.set_property_base(bind, val);
+				if (primary_path.empty()) {
+					primary_path = bind;
+				}
+			}
+		}
+	} else {
+		for (const std::string &bind : ctrl.binds) {
+			scene.set_property_base(bind, val);
+			if (primary_path.empty()) {
+				primary_path = bind;
+			}
+		}
+	}
+
+	scene.set_control_value(ctrl.key, val);
+	return primary_path;
+}
+
+std::optional<PropertyValue> resolve_control_default_value(const ControlDef &ctrl, const Manifest &manifest)
+{
+	if (ctrl.default_value.has_value()) {
+		PropertyValue val = *ctrl.default_value;
+		if (coerce_control_value(ctrl, manifest, val)) {
+			return val;
+		}
+	}
+
+	if (ctrl.type == ControlType::Dropdown && !ctrl.options.empty()) {
+		const auto &first = ctrl.options.front();
+		if (first.apply.has_value()) {
+			return PropertyValue{*first.apply};
+		}
+		if (first.value.has_value()) {
+			PropertyValue val = *first.value;
+			if (coerce_control_value(ctrl, manifest, val)) {
+				return val;
+			}
+		}
+	}
+
+	if (!ctrl.binds.empty()) {
+		std::string_view layer_name;
+		std::string_view prop_name;
+		if (split_layer_prop_path(ctrl.binds.front(), layer_name, prop_name)) {
+			auto it = manifest.layers.find(std::string(layer_name));
+			if (it != manifest.layers.end()) {
+				const LayerDef &ldef = it->second;
+				std::optional<PropertyValue> candidate;
+				if (prop_name == "x" || prop_name == "y" || prop_name == "rotation") {
+					candidate = 0.0;
+				} else if (prop_name == "scale" || prop_name == "scaleX" || prop_name == "scaleY") {
+					candidate = 1.0;
+				} else if (prop_name == "opacity") {
+					candidate = ldef.opacity;
+				} else if (prop_name == "visible") {
+					candidate = ldef.visible;
+				} else if (prop_name == "fill") {
+					candidate = ldef.fill.value_or(Color{0, 0, 0, 255});
+				} else if (prop_name == "stroke") {
+					candidate = ldef.stroke.value_or(Color{0, 0, 0, 255});
+				} else if (prop_name == "strokeWidth") {
+					candidate = ldef.stroke_width.value_or(0.0);
+				} else if (prop_name == "text") {
+					candidate = ldef.text;
+				} else if (prop_name == "color") {
+					candidate = ldef.color;
+				} else if (prop_name == "size") {
+					candidate = ldef.size;
+				} else if (prop_name == "src") {
+					candidate = ldef.src;
+				}
+				if (candidate.has_value() && coerce_control_value(ctrl, manifest, *candidate)) {
+					return candidate;
+				}
+			}
+		}
+	}
+
+	std::optional<PropertyValue> fallback;
+	switch (ctrl.type) {
+	case ControlType::Text:
+		fallback = std::string{};
+		break;
+	case ControlType::Number: {
+		const double min_v = ctrl.min.value_or(-1e9);
+		const double max_v = ctrl.max.value_or(1e9);
+		fallback = std::clamp(0.0, min_v, max_v);
+		break;
+	}
+	case ControlType::Toggle:
+		fallback = false;
+		break;
+	case ControlType::Color:
+		fallback = Color{255, 255, 255, 255};
+		break;
+	case ControlType::Dropdown:
+	case ControlType::Button:
+	case ControlType::Label:
+	case ControlType::Separator:
+		return std::nullopt;
+	}
+
+	if (fallback.has_value() && coerce_control_value(ctrl, manifest, *fallback)) {
+		return fallback;
+	}
+	return std::nullopt;
+}
+
+} // namespace
+
+Engine::Engine(std::size_t queue_capacity)
+	: published_snapshot_(std::make_shared<const Snapshot>()),
+	  queue_(queue_capacity)
+{
+	AnimatorEventCallbacks callbacks;
+	callbacks.on_clip_started = [this](std::string_view clip_name, std::optional<std::string_view> parent_name) {
+		ClipStartedEvent ev;
+		ev.clip = std::string(clip_name);
+		if (parent_name.has_value()) {
+			ev.parent = std::string(*parent_name);
+		}
+		emit_event(std::move(ev));
+	};
+	callbacks.on_clip_finished = [this](std::string_view clip_name, bool stopped) {
+		ClipFinishedEvent ev;
+		ev.clip = std::string(clip_name);
+		ev.reason = stopped ? ClipFinishReason::Stopped : ClipFinishReason::End;
+		emit_event(std::move(ev));
+	};
+	animator_.set_event_callbacks(std::move(callbacks));
+
+	worker_thread_ = std::thread(&Engine::worker_loop, this);
+}
+
+Engine::~Engine()
+{
+	{
+		std::lock_guard<std::mutex> lock(worker_mutex_);
+		stop_worker_ = true;
+		pending_request_.reset();
+	}
+	worker_cv_.notify_all();
+	if (worker_thread_.joinable()) {
+		worker_thread_.join();
+	}
+}
+
+void Engine::worker_loop()
+{
+	for (;;) {
+		LoadRequest req;
+		{
+			std::unique_lock<std::mutex> lock(worker_mutex_);
+			worker_cv_.wait(lock, [this]() { return stop_worker_ || pending_request_.has_value(); });
+			if (stop_worker_) {
+				return;
+			}
+			req = std::move(*pending_request_);
+			pending_request_.reset();
+			worker_busy_ = true;
+		}
+
+		try {
+			TemplateLoadResult res = load_template_package(req.dir);
+
+			// Check if a newer load request already superseded this one before pushing
+			bool superseded = false;
+			{
+				std::lock_guard<std::mutex> lock(worker_mutex_);
+				if (stop_worker_ || pending_request_.has_value() ||
+				    req.request_id < next_request_id_.load(std::memory_order_acquire)) {
+					superseded = true;
+				}
+			}
+
+			if (!superseded) {
+				if (res.is_ok() && res.loaded.has_value()) {
+					CmdApplyLoadedTemplate cmd;
+					cmd.tpl = std::make_shared<const LoadedTemplate>(std::move(*res.loaded));
+					cmd.directory = req.dir;
+					cmd.warnings = res.warnings();
+					cmd.persisted_by_template = std::move(req.persisted);
+					cmd.preserve_current_controls = req.preserve_current_controls;
+					cmd.request_id = req.request_id;
+					queue_.push(std::move(cmd), true);
+				} else {
+					CmdReportTemplateError cmd;
+					cmd.errors = res.errors();
+					if (cmd.errors.empty()) {
+						cmd.errors.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E003",
+										"", "failed to load template"});
+					}
+					cmd.request_id = req.request_id;
+					queue_.push(std::move(cmd), true);
+				}
+			}
+		} catch (const std::exception &ex) {
+			CmdReportTemplateError cmd;
+			cmd.errors.push_back(
+				Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "",
+					   std::string("unexpected error loading template: ") + ex.what()});
+			cmd.request_id = req.request_id;
+			queue_.push(std::move(cmd), true);
+		} catch (...) {
+			CmdReportTemplateError cmd;
+			cmd.errors.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "",
+							"unexpected unknown error loading template"});
+			cmd.request_id = req.request_id;
+			queue_.push(std::move(cmd), true);
+		}
+
+		{
+			std::lock_guard<std::mutex> lock(worker_mutex_);
+			worker_busy_ = false;
+			if (!pending_request_.has_value()) {
+				idle_cv_.notify_all();
+			}
+		}
+	}
+}
+
+Result<void> Engine::load_template(const std::filesystem::path &dir, PersistedControlsByTemplate persisted,
+				   bool preserve_current_controls)
+{
+	if (dir.empty()) {
+		clear_template();
+		return Result<void>::ok();
+	}
+
+	{
+		std::lock_guard<std::mutex> lock(state_mutex_);
+		last_requested_directory_ = dir;
+	}
+
+	const uint64_t req_id = next_request_id_.fetch_add(1, std::memory_order_acq_rel) + 1;
+	{
+		std::lock_guard<std::mutex> lock(worker_mutex_);
+		pending_request_ = LoadRequest{req_id, dir, std::move(persisted), preserve_current_controls};
+	}
+	worker_cv_.notify_one();
+	return Result<void>::ok();
+}
+
+Result<void> Engine::reload_template()
+{
+	std::filesystem::path dir;
+	{
+		std::lock_guard<std::mutex> lock(state_mutex_);
+		dir = last_requested_directory_;
+	}
+	if (dir.empty()) {
+		return Result<void>::err(Error{"NXG-R004", "no template directory configured"});
+	}
+	return load_template(dir, {}, true);
+}
+
+void Engine::clear_template()
+{
+	{
+		std::lock_guard<std::mutex> lock(state_mutex_);
+		last_requested_directory_.clear();
+	}
+	const uint64_t req_id = next_request_id_.fetch_add(1, std::memory_order_acq_rel) + 1;
+	{
+		std::lock_guard<std::mutex> lock(worker_mutex_);
+		pending_request_.reset();
+	}
+	queue_.push(CmdClearTemplate{req_id}, true);
+}
+
+void Engine::wait_for_pending_loads()
+{
+	std::unique_lock<std::mutex> lock(worker_mutex_);
+	idle_cv_.wait(lock, [this]() { return stop_worker_ || (!worker_busy_ && !pending_request_.has_value()); });
+}
+
+bool Engine::is_loading_template() const noexcept
+{
+	std::lock_guard<std::mutex> lock(worker_mutex_);
+	return worker_busy_ || pending_request_.has_value();
+}
+
+TemplateInfo Engine::template_info() const
+{
+	std::lock_guard<std::mutex> lock(state_mutex_);
+	TemplateInfo info;
+	if (published_template_) {
+		info.loaded = true;
+		info.id = published_template_->manifest.meta.id;
+		info.name = published_template_->manifest.meta.name;
+		info.version = published_template_->manifest.meta.version;
+		info.directory = last_requested_directory_;
+	}
+	return info;
+}
+
+std::shared_ptr<const LoadedTemplate> Engine::active_template() const
+{
+	std::lock_guard<std::mutex> lock(state_mutex_);
+	return published_template_;
+}
+
+std::shared_ptr<const Snapshot> Engine::snapshot() const
+{
+	std::lock_guard<std::mutex> lock(state_mutex_);
+	return published_snapshot_;
+}
+
+void Engine::subscribe(EventSink *sink)
+{
+	if (!sink) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(sinks_mutex_);
+	if (std::find(sinks_.begin(), sinks_.end(), sink) == sinks_.end()) {
+		sinks_.push_back(sink);
+	}
+}
+
+void Engine::unsubscribe(EventSink *sink)
+{
+	if (!sink) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(sinks_mutex_);
+	sinks_.erase(std::remove(sinks_.begin(), sinks_.end(), sink), sinks_.end());
+}
+
+void Engine::set_template_applied_hook(TemplateAppliedHook hook)
+{
+	template_applied_hook_ = std::move(hook);
+}
+
+Result<PropertyValue> Engine::validate_control_value(const Manifest &manifest, std::string_view key,
+						     PropertyValue value) const
+{
+	const ControlDef *ctrl = find_control_def(manifest, key);
+	if (!ctrl) {
+		return Result<PropertyValue>::err(
+			Error{"NXG-R001", "control '" + std::string(key) + "' does not exist"});
+	}
+	if (!coerce_control_value(*ctrl, manifest, value)) {
+		return Result<PropertyValue>::err(
+			Error{"NXG-R002", "value is incompatible with control '" + std::string(key) + "'"});
+	}
+	return Result<PropertyValue>::ok(std::move(value));
+}
+
+Result<PropertyValue> Engine::validate_property_value(const Manifest &manifest, std::string_view path,
+						      PropertyValue value) const
+{
+	return coerce_property_for_manifest(manifest, path, std::move(value));
+}
+
+Result<void> Engine::set_control(std::string_view key, PropertyValue value, ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+
+	auto validated = validate_control_value(tpl->manifest, key, std::move(value));
+	if (validated.is_err()) {
+		return Result<void>::err(validated.error());
+	}
+
+	return queue_.push(CmdSetControl{std::string(key), std::move(validated.value()), origin});
+}
+
+Result<void> Engine::set_property(std::string_view path, PropertyValue value, ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+
+	auto validated = validate_property_value(tpl->manifest, path, std::move(value));
+	if (validated.is_err()) {
+		return Result<void>::err(validated.error());
+	}
+
+	return queue_.push(CmdSetProperty{std::string(path), std::move(validated.value()), origin});
+}
+
+Result<void> Engine::set_many(const std::vector<ControlKeyValue> &items, ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+
+	std::vector<ControlKeyValue> validated_items;
+	validated_items.reserve(items.size());
+
+	for (const auto &item : items) {
+		if (item.is_property_path) {
+			auto res = validate_property_value(tpl->manifest, item.key_or_path, item.value);
+			if (res.is_err()) {
+				return Result<void>::err(res.error());
+			}
+			validated_items.push_back(ControlKeyValue{item.key_or_path, true, std::move(res.value())});
+		} else {
+			auto res = validate_control_value(tpl->manifest, item.key_or_path, item.value);
+			if (res.is_err()) {
+				return Result<void>::err(res.error());
+			}
+			validated_items.push_back(ControlKeyValue{item.key_or_path, false, std::move(res.value())});
+		}
+	}
+
+	return queue_.push(CmdSetMany{std::move(validated_items), origin});
+}
+
+Result<void> Engine::apply_state(std::string_view state_name, ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+	if (tpl->manifest.states.find(std::string(state_name)) == tpl->manifest.states.end()) {
+		return Result<void>::err(Error{"NXG-R003", "state '" + std::string(state_name) + "' does not exist"});
+	}
+	return queue_.push(CmdApplyState{std::string(state_name), origin});
+}
+
+Result<void> Engine::reset_controls(ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+	return queue_.push(CmdResetControls{origin});
+}
+
+Result<void> Engine::run_action(std::string_view action_name, ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+	if (tpl->manifest.actions.find(std::string(action_name)) == tpl->manifest.actions.end()) {
+		return Result<void>::err(Error{"NXG-R003", "action '" + std::string(action_name) + "' does not exist"});
+	}
+	return queue_.push(CmdRunAction{std::string(action_name), origin});
+}
+
+Result<void> Engine::play(std::string_view clip_name)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+	if (tpl->manifest.animations.find(std::string(clip_name)) == tpl->manifest.animations.end()) {
+		return Result<void>::err(Error{"NXG-R003", "clip '" + std::string(clip_name) + "' does not exist"});
+	}
+	return queue_.push(CmdPlay{std::string(clip_name)});
+}
+
+Result<void> Engine::stop(std::string_view clip_name)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+	if (tpl->manifest.animations.find(std::string(clip_name)) == tpl->manifest.animations.end()) {
+		return Result<void>::err(Error{"NXG-R003", "clip '" + std::string(clip_name) + "' does not exist"});
+	}
+	return queue_.push(CmdStop{std::string(clip_name)});
+}
+
+void Engine::request_reset_on_show()
+{
+	queue_.push(CmdResetOnShow{}, true);
+}
+
+void Engine::emit_event(EngineEvent ev)
+{
+	pending_events_.push_back(std::move(ev));
+}
+
+void Engine::dispatch_pending_events()
+{
+	if (pending_events_.empty()) {
+		return;
+	}
+	std::vector<EngineEvent> events;
+	events.swap(pending_events_);
+
+	std::vector<EventSink *> sinks_copy;
+	{
+		std::lock_guard<std::mutex> lock(sinks_mutex_);
+		sinks_copy = sinks_;
+	}
+
+	for (const auto &ev : events) {
+		for (EventSink *sink : sinks_copy) {
+			if (sink) {
+				sink->on_engine_event(ev);
+			}
+		}
+	}
+}
+
+void Engine::publish_snapshot_unlocked()
+{
+	auto snap = std::make_shared<Snapshot>();
+	if (active_template_) {
+		snap->template_id = active_template_->manifest.meta.id;
+		snap->template_name = active_template_->manifest.meta.name;
+		snap->controls = scene_.control_values();
+		snap->active_clips = animator_.active_clip_names();
+	}
+	snap->tick_index = tick_index_;
+	snap->template_generation = template_generation_;
+
+	std::lock_guard<std::mutex> lock(state_mutex_);
+	published_template_ = active_template_;
+	published_snapshot_ = std::move(snap);
+}
+
+void Engine::clear_active_template_on_tick()
+{
+	animator_.reset();
+	active_template_.reset();
+	active_directory_.clear();
+	scene_ = Scene{};
+	if (template_applied_hook_) {
+		template_applied_hook_(nullptr, scene_);
+	}
+	++template_generation_;
+	publish_snapshot_unlocked();
+}
+
+void Engine::apply_control_in_tick(std::string_view key, PropertyValue val, ChangeOrigin origin, bool evaluate_now)
+{
+	if (!active_template_) {
+		return;
+	}
+	const ControlDef *ctrl = find_control_def(active_template_->manifest, key);
+	if (!ctrl) {
+		return;
+	}
+	if (!coerce_control_value(*ctrl, active_template_->manifest, val)) {
+		return;
+	}
+
+	std::string primary_path = apply_control_to_scene(scene_, *ctrl, val);
+	if (evaluate_now) {
+		scene_.evaluate_transforms();
+	}
+
+	emit_event(StateChangedEvent{std::string(key), std::move(primary_path), std::move(val), origin});
+}
+
+void Engine::apply_property_in_tick(std::string_view path, PropertyValue val, ChangeOrigin origin, bool evaluate_now)
+{
+	if (!active_template_) {
+		return;
+	}
+	auto coerced = coerce_property_for_manifest(active_template_->manifest, path, std::move(val));
+	if (coerced.is_err()) {
+		return;
+	}
+	if (scene_.set_property_base(path, coerced.value()).is_err()) {
+		return;
+	}
+	if (evaluate_now) {
+		scene_.evaluate_transforms();
+	}
+	emit_event(StateChangedEvent{"", std::string(path), std::move(coerced.value()), origin});
+}
+
+void Engine::reset_controls_in_tick(ChangeOrigin origin)
+{
+	if (!active_template_ || !active_template_->manifest.panel.has_value()) {
+		return;
+	}
+
+	const Manifest &manifest = active_template_->manifest;
+	for (const auto &sec : manifest.panel->sections) {
+		for (const auto &ctrl : sec.controls) {
+			if (ctrl.key.empty()) {
+				continue;
+			}
+			auto def_val = resolve_control_default_value(ctrl, manifest);
+			if (!def_val.has_value()) {
+				continue;
+			}
+			std::string primary_path = apply_control_to_scene(scene_, ctrl, *def_val);
+			emit_event(StateChangedEvent{ctrl.key, std::move(primary_path), std::move(*def_val), origin});
+		}
+	}
+	scene_.evaluate_transforms();
+}
+
+void Engine::apply_loaded_template(CmdApplyLoadedTemplate &cmd)
+{
+	if (!cmd.tpl) {
+		return;
+	}
+
+	// Preserve existing live control values before replacing scene
+	ControlValueMap preserved_controls;
+	if (cmd.preserve_current_controls && active_template_) {
+		preserved_controls = scene_.control_values();
+	}
+
+	// Reset animator (emits ClipFinished for any previously active clips)
+	animator_.reset();
+
+	active_template_ = cmd.tpl;
+	active_directory_ = cmd.directory;
+
+	// Step 1: LayerDef base values + SVG order/hierarchy
+	scene_ = Scene::from_template(*active_template_, false);
+
+	// Allow Renderer to inspect SVG rest bboxes and prepare textures before initial transforms
+	if (template_applied_hook_) {
+		template_applied_hook_(active_template_, scene_);
+	}
+
+	// Step 2: Apply initialState via Animator::set_target
+	animator_.set_target(&active_template_->manifest, &scene_, true);
+
+	// Step 3: Apply panel defaults in manifest declaration order
+	std::vector<Diagnostic> warnings = std::move(cmd.warnings);
+	if (active_template_->manifest.panel.has_value()) {
+		for (const auto &sec : active_template_->manifest.panel->sections) {
+			for (const auto &ctrl : sec.controls) {
+				if (ctrl.key.empty() || !ctrl.default_value.has_value()) {
+					continue;
+				}
+				PropertyValue val = *ctrl.default_value;
+				if (!coerce_control_value(ctrl, active_template_->manifest, val)) {
+					continue;
+				}
+				apply_control_to_scene(scene_, ctrl, val);
+			}
+		}
+	}
+
+	// Step 4: Apply persisted values for meta.id, then preserved live values on reload
+	const std::string &tpl_id = active_template_->manifest.meta.id;
+	auto apply_saved_map = [&](const ControlValueMap &saved_map) {
+		for (const auto &[k, raw_v] : saved_map) {
+			const ControlDef *ctrl = find_control_def(active_template_->manifest, k);
+			if (!ctrl) {
+				continue;
+			}
+			PropertyValue val = raw_v;
+			if (!coerce_control_value(*ctrl, active_template_->manifest, val)) {
+				warnings.push_back(
+					Diagnostic{DiagnosticSeverity::Warning, "NXG-W004", "panel.controls." + k,
+						   "discarded persisted value incompatible with control '" + k + "'"});
+				continue;
+			}
+			apply_control_to_scene(scene_, *ctrl, val);
+		}
+	};
+
+	auto it_tpl = cmd.persisted_by_template.find(tpl_id);
+	if (it_tpl != cmd.persisted_by_template.end()) {
+		apply_saved_map(it_tpl->second);
+	}
+	if (!preserved_controls.empty()) {
+		apply_saved_map(preserved_controls);
+	}
+
+	scene_.evaluate_transforms();
+	++template_generation_;
+	publish_snapshot_unlocked();
+
+	emit_event(TemplateLoadedEvent{tpl_id, active_template_->manifest.meta.name, template_generation_,
+				       std::move(warnings)});
+}
+
+void Engine::tick(float seconds)
+{
+	std::deque<Command> commands = queue_.drain();
+
+	for (auto &cmd : commands) {
+		std::visit(
+			[&](auto &c) {
+				using T = std::decay_t<decltype(c)>;
+				if constexpr (std::is_same_v<T, CmdSetControl>) {
+					apply_control_in_tick(c.key, std::move(c.value), c.origin, true);
+				} else if constexpr (std::is_same_v<T, CmdSetProperty>) {
+					apply_property_in_tick(c.path, std::move(c.value), c.origin, true);
+				} else if constexpr (std::is_same_v<T, CmdSetMany>) {
+					for (auto &item : c.items) {
+						if (item.is_property_path) {
+							apply_property_in_tick(item.key_or_path, std::move(item.value),
+									       c.origin, false);
+						} else {
+							apply_control_in_tick(item.key_or_path, std::move(item.value),
+									      c.origin, false);
+						}
+					}
+					if (active_template_) {
+						scene_.evaluate_transforms();
+					}
+				} else if constexpr (std::is_same_v<T, CmdApplyState>) {
+					if (active_template_) {
+						animator_.apply_state(c.state_name);
+						emit_event(StateChangedEvent{"", "state:" + c.state_name, c.state_name,
+									     c.origin});
+					}
+				} else if constexpr (std::is_same_v<T, CmdRunAction>) {
+					if (active_template_) {
+						animator_.run_action(c.action_name);
+					}
+				} else if constexpr (std::is_same_v<T, CmdPlay>) {
+					if (active_template_) {
+						animator_.play(c.clip_name);
+					}
+				} else if constexpr (std::is_same_v<T, CmdStop>) {
+					if (active_template_) {
+						animator_.stop(c.clip_name);
+					}
+				} else if constexpr (std::is_same_v<T, CmdApplyLoadedTemplate>) {
+					if (c.request_id >= min_valid_request_id_) {
+						min_valid_request_id_ = c.request_id;
+						apply_loaded_template(c);
+					}
+				} else if constexpr (std::is_same_v<T, CmdReportTemplateError>) {
+					if (c.request_id >= min_valid_request_id_) {
+						min_valid_request_id_ = c.request_id;
+						emit_event(TemplateErrorEvent{std::move(c.errors)});
+					}
+				} else if constexpr (std::is_same_v<T, CmdClearTemplate>) {
+					min_valid_request_id_ = std::max(min_valid_request_id_, c.request_id + 1);
+					clear_active_template_on_tick();
+				} else if constexpr (std::is_same_v<T, CmdResetOnShow>) {
+					if (active_template_) {
+						animator_.set_target(&active_template_->manifest, &scene_, true);
+					}
+				} else if constexpr (std::is_same_v<T, CmdResetControls>) {
+					reset_controls_in_tick(c.origin);
+				}
+			},
+			cmd);
+	}
+
+	if (active_template_) {
+		animator_.tick(static_cast<double>(seconds));
+	}
+
+	++tick_index_;
+	publish_snapshot_unlocked();
+	dispatch_pending_events();
+}
+
+} // namespace naxgc

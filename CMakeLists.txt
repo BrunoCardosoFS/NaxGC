@@ -7,6 +7,7 @@ project(${_name} VERSION ${_version})
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 option(ENABLE_QT "Use Qt functionality" ON)
 option(NAXGC_BUILD_TESTS "Build NaxGC core unit tests" ON)
+option(NAXGC_ENABLE_PCH "Enable precompiled headers for faster compilation" ON)
 
 include(compilerconfig)
 include(defaults)
@@ -60,7 +61,8 @@ endif()
 add_library(naxgc_core STATIC)
 set_property(TARGET naxgc_core PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_sources(naxgc_core PRIVATE src/core/util/result.hpp src/core/util/color.hpp src/core/util/color.cpp)
-target_sources(naxgc_core PRIVATE src/core/util/mat2d.hpp src/core/util/safe_path.hpp src/core/util/safe_path.cpp)
+target_sources(naxgc_core PRIVATE src/core/util/mat2d.hpp src/core/util/property_path.hpp)
+target_sources(naxgc_core PRIVATE src/core/util/safe_path.hpp src/core/util/safe_path.cpp)
 target_sources(naxgc_core PRIVATE src/core/manifest/manifest_types.hpp src/core/manifest/svg_inspector.hpp)
 target_sources(naxgc_core PRIVATE src/core/manifest/svg_inspector.cpp src/core/manifest/manifest_parser.hpp)
 target_sources(naxgc_core PRIVATE src/core/manifest/manifest_parser.cpp src/core/manifest/manifest_validator.hpp)
@@ -79,10 +81,68 @@ target_sources(naxgc_core PRIVATE src/core/engine/engine.cpp)
 target_include_directories(naxgc_core PUBLIC src)
 target_link_libraries(naxgc_core PRIVATE nlohmann_json::nlohmann_json)
 
+if(ENABLE_QT)
+  find_package(Qt6 COMPONENTS Widgets Gui Core REQUIRED)
+endif()
+
+add_library(naxgc_raster STATIC)
+set_property(TARGET naxgc_raster PROPERTY POSITION_INDEPENDENT_CODE ON)
+target_sources(naxgc_raster PRIVATE src/render/rasterizer_svg.hpp src/render/rasterizer_svg.cpp)
+target_sources(naxgc_raster PRIVATE src/render/rasterizer_text.hpp src/render/rasterizer_text.cpp)
+target_include_directories(naxgc_raster PUBLIC src)
+target_link_libraries(naxgc_raster PUBLIC naxgc_core PRIVATE lunasvg Qt6::Core Qt6::Gui)
+
+add_library(naxgc_ui_widgets STATIC)
+set_property(TARGET naxgc_ui_widgets PROPERTY POSITION_INDEPENDENT_CODE ON)
+set_target_properties(naxgc_ui_widgets PROPERTIES AUTOMOC ON)
+target_sources(naxgc_ui_widgets PRIVATE src/ui/collapsible_section.hpp src/ui/collapsible_section.cpp)
+target_sources(naxgc_ui_widgets PRIVATE src/ui/control_factory.hpp src/ui/control_factory.cpp)
+target_include_directories(naxgc_ui_widgets PUBLIC src)
+target_link_libraries(naxgc_ui_widgets PUBLIC naxgc_core Qt6::Core Qt6::Gui Qt6::Widgets)
+target_compile_options(
+  naxgc_ui_widgets
+  PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
+)
+
+set(_naxgc_use_pch ${NAXGC_ENABLE_PCH})
+if(MSVC AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "sccache")
+  set(_naxgc_use_pch OFF)
+  message(STATUS "NaxGC: disabling PCH on MSVC because sccache compiler launcher is active")
+endif()
+
+if(_naxgc_use_pch)
+  target_precompile_headers(
+    naxgc_core
+    PRIVATE
+      <algorithm>
+      <cmath>
+      <cstdint>
+      <filesystem>
+      <memory>
+      <optional>
+      <string>
+      <string_view>
+      <unordered_map>
+      <unordered_set>
+      <variant>
+      <vector>
+  )
+  target_precompile_headers(
+    naxgc_ui_widgets
+    PRIVATE
+      <QHBoxLayout>
+      <QLabel>
+      <QPushButton>
+      <QString>
+      <QVBoxLayout>
+      <QWidget>
+  )
+endif()
+
 add_library(${CMAKE_PROJECT_NAME} MODULE)
 
 find_package(libobs REQUIRED)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs naxgc_core lunasvg)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs naxgc_core naxgc_raster naxgc_ui_widgets lunasvg)
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE src)
 target_include_directories(${CMAKE_PROJECT_NAME} SYSTEM PRIVATE third_party/obs-websocket)
@@ -93,7 +153,6 @@ if(ENABLE_FRONTEND_API)
 endif()
 
 if(ENABLE_QT)
-  find_package(Qt6 COMPONENTS Widgets Gui Core REQUIRED)
   target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
   target_compile_options(
     ${CMAKE_PROJECT_NAME}
@@ -109,12 +168,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.cpp src/obs/naxgc_s
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/obs/settings.hpp src/obs/settings.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/obs/hotkeys.hpp src/obs/hotkeys.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/obs/source_registry.hpp src/obs/source_registry.cpp)
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/collapsible_section.hpp src/ui/collapsible_section.cpp)
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/control_factory.hpp src/ui/control_factory.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/instance_selector.hpp src/ui/instance_selector.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/dock.hpp src/ui/dock.cpp)
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/rasterizer_svg.hpp src/render/rasterizer_svg.cpp)
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/rasterizer_text.hpp src/render/rasterizer_text.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/texture_cache.hpp src/render/texture_cache.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/texrender_pool.hpp src/render/texrender_pool.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/renderer.hpp src/render/renderer.cpp)
@@ -147,20 +202,26 @@ if(NAXGC_BUILD_TESTS)
     tests/core/engine_test.cpp
     tests/ui/control_factory_test.cpp
   )
-  set_target_properties(naxgc_core_tests PROPERTIES AUTOMOC ON)
-  target_sources(naxgc_core_tests PRIVATE src/render/rasterizer_svg.hpp src/render/rasterizer_svg.cpp)
-  target_sources(naxgc_core_tests PRIVATE src/render/rasterizer_text.hpp src/render/rasterizer_text.cpp)
-  target_sources(naxgc_core_tests PRIVATE src/ui/collapsible_section.hpp src/ui/collapsible_section.cpp)
-  target_sources(naxgc_core_tests PRIVATE src/ui/control_factory.hpp src/ui/control_factory.cpp)
   target_include_directories(naxgc_core_tests PRIVATE src)
   target_include_directories(naxgc_core_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
   target_link_libraries(
     naxgc_core_tests
-    PRIVATE naxgc_core nlohmann_json::nlohmann_json lunasvg Qt6::Core Qt6::Gui Qt6::Widgets
+    PRIVATE naxgc_core naxgc_raster naxgc_ui_widgets nlohmann_json::nlohmann_json Qt6::Core Qt6::Gui Qt6::Widgets
   )
   target_compile_definitions(naxgc_core_tests PRIVATE NAXGC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
+  if(_naxgc_use_pch)
+    target_precompile_headers(naxgc_core_tests PRIVATE <doctest/doctest.h>)
+  endif()
+
+  add_executable(naxgc_perf_tests tests/core/perf_test.cpp)
+  target_include_directories(naxgc_perf_tests PRIVATE src)
+  target_include_directories(naxgc_perf_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
+  target_link_libraries(naxgc_perf_tests PRIVATE naxgc_core)
+  target_compile_definitions(naxgc_perf_tests PRIVATE NAXGC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
   add_test(NAME naxgc_core_tests COMMAND naxgc_core_tests)
+  add_test(NAME naxgc_perf_tests COMMAND naxgc_perf_tests)
   if(WIN32)
     # gersemi: off
     set_tests_properties(
@@ -194,7 +255,9 @@ if(NAXGC_BUILD_TESTS)
     # gersemi: off
     set_target_properties(
       naxgc_core_tests
+      naxgc_perf_tests
       PROPERTIES
+        OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}"
         XCODE_ATTRIBUTE_ENABLE_HARDENED_RUNTIME NO
         "XCODE_ATTRIBUTE_ENABLE_HARDENED_RUNTIME[variant=Release]" NO
         "XCODE_ATTRIBUTE_ENABLE_HARDENED_RUNTIME[variant=RelWithDebInfo]" NO

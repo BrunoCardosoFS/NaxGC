@@ -49,7 +49,8 @@
       "generator": "Xcode",
       "cacheVariables": {
         "CMAKE_COMPILE_WARNING_AS_ERROR": true,
-        "ENABLE_CCACHE": true
+        "ENABLE_CCACHE": true,
+        "OBS_SKIP_DEBUG_DEPS": true
       }
     },
     {
@@ -82,7 +83,9 @@
       "generator": "Visual Studio 17 2022",
       "architecture": "x64,version=10.0.22621",
       "cacheVariables": {
-        "CMAKE_COMPILE_WARNING_AS_ERROR": true
+        "CMAKE_COMPILE_WARNING_AS_ERROR": true,
+        "NAXGC_ENABLE_PCH": false,
+        "OBS_SKIP_DEBUG_DEPS": true
       }
     },
     {

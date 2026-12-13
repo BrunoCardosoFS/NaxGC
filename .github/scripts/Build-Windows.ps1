@@ -48,6 +48,15 @@ function Build {
     Ensure-Location $ProjectRoot
 
     $CmakeArgs = @('--preset', "windows-ci-${Target}")
+    if ( -not [string]::IsNullOrWhiteSpace($env:FETCHCONTENT_BASE_DIR) ) {
+        $CmakeArgs += "-DFETCHCONTENT_BASE_DIR=$($env:FETCHCONTENT_BASE_DIR)"
+    }
+    if ( -not [string]::IsNullOrWhiteSpace($env:CMAKE_C_COMPILER_LAUNCHER) ) {
+        $CmakeArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$($env:CMAKE_C_COMPILER_LAUNCHER)"
+    }
+    if ( -not [string]::IsNullOrWhiteSpace($env:CMAKE_CXX_COMPILER_LAUNCHER) ) {
+        $CmakeArgs += "-DCMAKE_CXX_COMPILER_LAUNCHER=$($env:CMAKE_CXX_COMPILER_LAUNCHER)"
+    }
     $CmakeBuildArgs = @('--build')
     $CmakeInstallArgs = @()
 
@@ -58,7 +67,7 @@ function Build {
     }
 
     $CmakeBuildArgs += @(
-        '--preset', "windows-${Target}"
+        '--preset', "windows-ci-${Target}"
         '--config', $Configuration
         '--parallel'
         '--', '/consoleLoggerParameters:Summary', '/noLogo'

@@ -2,24 +2,18 @@ name: Check Code Formatting 🛠️
 on:
   workflow_call:
 jobs:
-  clang-format:
+  format:
+    name: Format Check (clang-format + gersemi) 🔍
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - name: clang-format check 🐉
         id: clang-format
         uses: ./.github/actions/run-clang-format
         with:
           failCondition: error
-
-  gersemi:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: gersemi Check 🎛️
         id: gersemi
         uses: ./.github/actions/run-gersemi

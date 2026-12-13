@@ -48,9 +48,19 @@ endfunction()
 
 # _setup_obs_studio: Create obs-studio build project, then build libobs and obs-frontend-api
 function(_setup_obs_studio)
-  if(EXISTS "${dependencies_dir}/lib/obs.lib" AND EXISTS "${dependencies_dir}/lib/obs-frontend-api.lib")
-    message(STATUS "Setting up ${label} (${arch}) - up to date")
-    return()
+  if(OS_WINDOWS)
+    if(EXISTS "${dependencies_dir}/lib/obs.lib" AND EXISTS "${dependencies_dir}/lib/obs-frontend-api.lib")
+      message(STATUS "Setting up ${label} (${arch}) - up to date")
+      return()
+    endif()
+  elseif(OS_MACOS)
+    if(
+      EXISTS "${dependencies_dir}/lib/cmake/libobs/libobsConfig.cmake"
+      AND EXISTS "${dependencies_dir}/lib/cmake/obs-frontend-api/obs-frontend-apiConfig.cmake"
+    )
+      message(STATUS "Setting up ${label} (${arch}) - up to date")
+      return()
+    endif()
   endif()
 
   if(NOT libobs_DIR)
@@ -81,15 +91,17 @@ function(_setup_obs_studio)
   )
   message(STATUS "Configure ${label} (${arch}) - done")
 
-  message(STATUS "Build ${label} (Debug - ${arch})")
-  execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Debug --parallel
-    WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
-    RESULT_VARIABLE _process_result
-    COMMAND_ERROR_IS_FATAL ANY
-    OUTPUT_QUIET
-  )
-  message(STATUS "Build ${label} (Debug - ${arch}) - done")
+  if(NOT OBS_SKIP_DEBUG_DEPS)
+    message(STATUS "Build ${label} (Debug - ${arch})")
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Debug --parallel
+      WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
+      RESULT_VARIABLE _process_result
+      COMMAND_ERROR_IS_FATAL ANY
+      OUTPUT_QUIET
+    )
+    message(STATUS "Build ${label} (Debug - ${arch}) - done")
+  endif()
 
   message(STATUS "Build ${label} (Release - ${arch})")
   execute_process(
@@ -99,17 +111,19 @@ function(_setup_obs_studio)
     COMMAND_ERROR_IS_FATAL ANY
     OUTPUT_QUIET
   )
-  message(STATUS "Build ${label} (Reelase - ${arch}) - done")
+  message(STATUS "Build ${label} (Release - ${arch}) - done")
 
   message(STATUS "Install ${label} (${arch})")
-  execute_process(
-    COMMAND
-      "${CMAKE_COMMAND}" --install build_${arch} --component Development --config Debug --prefix "${dependencies_dir}"
-    WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
-    RESULT_VARIABLE _process_result
-    COMMAND_ERROR_IS_FATAL ANY
-    OUTPUT_QUIET
-  )
+  if(NOT OBS_SKIP_DEBUG_DEPS)
+    execute_process(
+      COMMAND
+        "${CMAKE_COMMAND}" --install build_${arch} --component Development --config Debug --prefix "${dependencies_dir}"
+      WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
+      RESULT_VARIABLE _process_result
+      COMMAND_ERROR_IS_FATAL ANY
+      OUTPUT_QUIET
+    )
+  endif()
   execute_process(
     COMMAND
       "${CMAKE_COMMAND}" --install build_${arch} --component Development --config Release --prefix "${dependencies_dir}"
@@ -210,6 +224,9 @@ function(_check_dependencies)
     endif()
 
     file(WRITE "${dependencies_dir}/.dependency_${dependency}_${arch}.sha256" "${hash}")
+    if(DEFINED ENV{CI} AND EXISTS "${dependencies_dir}/${file}")
+      file(REMOVE "${dependencies_dir}/${file}")
+    endif()
 
     if(dependency STREQUAL prebuilt)
       list(APPEND CMAKE_PREFIX_PATH "${dependencies_dir}/${destination}")

@@ -19,10 +19,11 @@ jobs:
       config: ${{ steps.setup.outputs.config }}
       commitHash: ${{ steps.setup.outputs.commitHash }}
       pluginName: ${{ steps.setup.outputs.pluginName }}
+      skipBuild: ${{ steps.setup.outputs.skipBuild }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
       - name: Check Event Data ☑️
         id: setup
         env:
@@ -31,6 +32,7 @@ jobs:
           : Check Event Data ☑️
           if [[ "${RUNNER_DEBUG}" ]]; then set -x; fi
 
+          skip_build='false'
           case "${GITHUB_EVENT_NAME}" in
             pull_request)
               config_data=('codesign:false' 'notarize:false' 'package:false' 'config:RelWithDebInfo')
@@ -45,6 +47,11 @@ jobs:
               if [[ ${GITHUB_REF_NAME} =~ [0-9]+.[0-9]+.[0-9]+(-(rc|beta).+)? ]]; then
                 config_data[1]='notarize:true'
                 config_data[3]='config:Release'
+              elif [[ "${GITHUB_REF_TYPE}" != "tag" ]] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+                changed_files="$(git diff --name-only HEAD~1 HEAD)"
+                if [[ -n "${changed_files}" ]] && ! grep -qvE '^(docs/|.*\.md$)' <<< "${changed_files}"; then
+                  skip_build='true'
+                fi
               fi
               ;;
             workflow_dispatch)
@@ -61,6 +68,7 @@ jobs:
             echo "${key}=${value}" >> $GITHUB_OUTPUT
           done
           echo "commitHash=${GITHUB_SHA:0:9}" >> $GITHUB_OUTPUT
+          echo "skipBuild=${skip_build}" >> $GITHUB_OUTPUT
 
           plugin_name="$(grep 'name' buildspec.json | sed -E -e 's/^.+"name":[^"]+"(.+)",?$/\1/g')"
           plugin_display_name="$(grep 'displayName' buildspec.json | sed -E -e 's/^.+"displayName":[^"]+"(.+)",?$/\1/g' || echo "")"
@@ -75,14 +83,16 @@ jobs:
     name: Build for macOS 🍏
     runs-on: macos-15
     needs: check-event
+    if: needs.check-event.outputs.skipBuild != 'true'
     defaults:
       run:
         shell: zsh --no-rcs --errexit --pipefail {0}
+    env:
+      FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.fetchcontent
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set Up Environment 🔧
         id: setup
@@ -112,12 +122,25 @@ jobs:
           print "pluginName=${product_name}" >> $GITHUB_OUTPUT
           print "pluginVersion=${product_version}" >> $GITHUB_OUTPUT
 
+      - uses: actions/cache@v4
+        id: deps-cache
+        with:
+          path: ${{ github.workspace }}/.deps
+          key: deps-${{ runner.os }}-${{ hashFiles('buildspec.json', 'cmake/common/buildspec_common.cmake') }}
+
+      - uses: actions/cache@v4
+        id: fetchcontent-cache
+        with:
+          path: ${{ github.workspace }}/.fetchcontent
+          key: fetchcontent-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
       - uses: actions/cache/restore@v4
         id: ccache-cache
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-${{ needs.check-event.outputs.config }}
+          key: ${{ runner.os }}-ccache-${{ needs.check-event.outputs.config }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-ccache-${{ needs.check-event.outputs.config }}-
             ${{ runner.os }}-ccache-
 
       - name: Set Up Codesigning 🔑
@@ -144,7 +167,7 @@ jobs:
 
       - name: Run Unit Tests 🧪
         run: |
-          cmake --build build_macos --target naxgc_core_tests --config ${{ needs.check-event.outputs.config }}
+          cmake --build build_macos --target naxgc_core_tests naxgc_perf_tests --config ${{ needs.check-event.outputs.config }}
           ctest --test-dir build_macos --build-config ${{ needs.check-event.outputs.config }} --output-on-failure
 
       - name: Package Plugin 📀
@@ -175,10 +198,10 @@ jobs:
           path: ${{ github.workspace }}/release/${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-macos-universal-dSYMs.*
 
       - uses: actions/cache/save@v4
-        if: github.event_name != 'pull_request' && steps.ccache-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request'
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-${{ needs.check-event.outputs.config }}
+          key: ${{ runner.os }}-ccache-${{ needs.check-event.outputs.config }}-${{ github.sha }}
 
   ubuntu-build:
     name: Build for Ubuntu 🐧
@@ -187,14 +210,16 @@ jobs:
         os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     needs: check-event
+    if: needs.check-event.outputs.skipBuild != 'true'
     defaults:
       run:
         shell: bash
+    env:
+      FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.fetchcontent
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set Up Environment 🔧
         id: setup
@@ -208,12 +233,19 @@ jobs:
           echo "pluginName=${product_name}" >> $GITHUB_OUTPUT
           echo "pluginVersion=${product_version}" >> $GITHUB_OUTPUT
 
+      - uses: actions/cache@v4
+        id: fetchcontent-cache
+        with:
+          path: ${{ github.workspace }}/.fetchcontent
+          key: fetchcontent-${{ runner.os }}-${{ matrix.os }}-${{ hashFiles('CMakeLists.txt') }}
+
       - uses: actions/cache/restore@v4
         id: ccache-cache
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-${{ matrix.os }}-ccache-x86_64-${{ needs.check-event.outputs.config }}
+          key: ${{ runner.os }}-${{ matrix.os }}-ccache-x86_64-${{ needs.check-event.outputs.config }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-${{ matrix.os }}-ccache-x86_64-${{ needs.check-event.outputs.config }}-
             ${{ runner.os }}-${{ matrix.os }}-ccache-x86_64-
 
       - name: Build Plugin 🧱
@@ -252,23 +284,52 @@ jobs:
           path: ${{ github.workspace }}/release/${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-x86_64*-dbgsym.ddeb
 
       - uses: actions/cache/save@v4
-        if: github.event_name != 'pull_request' && steps.ccache-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request'
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-${{ matrix.os }}-ccache-x86_64-${{ needs.check-event.outputs.config }}
+          key: ${{ runner.os }}-${{ matrix.os }}-ccache-x86_64-${{ needs.check-event.outputs.config }}-${{ github.sha }}
 
   windows-build:
     name: Build for Windows 🪟
     runs-on: windows-2022
     needs: check-event
+    if: needs.check-event.outputs.skipBuild != 'true'
     defaults:
       run:
         shell: pwsh
+    env:
+      FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.fetchcontent
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      CMAKE_C_COMPILER_LAUNCHER: sccache
+      CMAKE_CXX_COMPILER_LAUNCHER: sccache
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - uses: actions/cache@v4
+        id: deps-cache
+        with:
+          path: ${{ github.workspace }}/.deps
+          key: deps-${{ runner.os }}-${{ hashFiles('buildspec.json', 'cmake/common/buildspec_common.cmake') }}
+
+      - uses: actions/cache@v4
+        id: fetchcontent-cache
+        with:
+          path: ${{ github.workspace }}/.fetchcontent
+          key: fetchcontent-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Set Up sccache ⚡
+        uses: mozilla-actions/sccache-action@v0.0.6
+
+      - uses: actions/cache/restore@v4
+        id: sccache-cache
+        with:
+          path: ${{ github.workspace }}/.sccache
+          key: ${{ runner.os }}-sccache-x64-${{ needs.check-event.outputs.config }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-sccache-x64-${{ needs.check-event.outputs.config }}-
+            ${{ runner.os }}-sccache-x64-
 
       - name: Set Up Environment 🔧
         id: setup
@@ -306,3 +367,17 @@ jobs:
         with:
           name: ${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-windows-x64-${{ needs.check-event.outputs.commitHash }}
           path: ${{ github.workspace }}/release/${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-windows-x64*.*
+
+      - name: sccache Summary 📊
+        if: always()
+        run: |
+          "### Windows sccache Stats" >> $env:GITHUB_STEP_SUMMARY
+          "``````" >> $env:GITHUB_STEP_SUMMARY
+          sccache --show-stats >> $env:GITHUB_STEP_SUMMARY
+          "``````" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/cache/save@v4
+        if: github.event_name != 'pull_request'
+        with:
+          path: ${{ github.workspace }}/.sccache
+          key: ${{ runner.os }}-sccache-x64-${{ needs.check-event.outputs.config }}-${{ github.sha }}

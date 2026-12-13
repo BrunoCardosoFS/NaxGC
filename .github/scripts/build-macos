@@ -102,6 +102,9 @@ build() {
   if (( debug )) cmake_args+=(--debug-output)
 
   cmake_args+=(--preset 'macos-ci')
+  if [[ -n ${FETCHCONTENT_BASE_DIR:-} ]] {
+    cmake_args+=(-DFETCHCONTENT_BASE_DIR="${FETCHCONTENT_BASE_DIR}")
+  }
 
   typeset -gx NSUnbufferedIO=YES
 

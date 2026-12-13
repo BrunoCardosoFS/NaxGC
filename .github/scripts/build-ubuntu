@@ -199,6 +199,9 @@ ${_usage_host:-}"
           -DCMAKE_BUILD_TYPE=${config}
           -DCMAKE_INSTALL_PREFIX=/usr
         )
+        if [[ -n ${FETCHCONTENT_BASE_DIR:-} ]] {
+          cmake_args+=(-DFETCHCONTENT_BASE_DIR="${FETCHCONTENT_BASE_DIR}")
+        }
 
         local cmake_version
         read -r _ _ cmake_version <<< "$(cmake --version)"

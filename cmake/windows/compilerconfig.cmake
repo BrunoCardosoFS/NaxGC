@@ -36,7 +36,7 @@ add_compile_options(
   "$<$<COMPILE_LANG_AND_ID:C,Clang>:${_obs_clang_c_options}>"
   "$<$<COMPILE_LANG_AND_ID:CXX,Clang>:${_obs_clang_cxx_options}>"
   $<$<NOT:$<CONFIG:Debug>>:/Gy>
-  $<$<NOT:$<CONFIG:Debug>>:/GL>
+  $<$<CONFIG:Release>:/GL>
   $<$<NOT:$<CONFIG:Debug>>:/Oi>
 )
 
@@ -52,7 +52,7 @@ add_compile_definitions(
 add_link_options(
   $<$<NOT:$<CONFIG:Debug>>:/OPT:REF>
   $<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>
-  $<$<NOT:$<CONFIG:Debug>>:/LTCG>
+  $<$<CONFIG:Release>:/LTCG>
   $<$<NOT:$<CONFIG:Debug>>:/INCREMENTAL:NO>
   /DEBUG
   /Brepro

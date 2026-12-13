@@ -91,6 +91,10 @@ target_sources(naxgc_raster PRIVATE src/render/rasterizer_svg.hpp src/render/ras
 target_sources(naxgc_raster PRIVATE src/render/rasterizer_text.hpp src/render/rasterizer_text.cpp)
 target_include_directories(naxgc_raster PUBLIC src)
 target_link_libraries(naxgc_raster PUBLIC naxgc_core PRIVATE lunasvg Qt6::Core Qt6::Gui)
+target_compile_options(
+  naxgc_raster
+  PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
+)
 
 add_library(naxgc_ui_widgets STATIC)
 set_property(TARGET naxgc_ui_widgets PROPERTY POSITION_INDEPENDENT_CODE ON)
@@ -144,7 +148,10 @@ endif()
 add_library(${CMAKE_PROJECT_NAME} MODULE)
 
 find_package(libobs REQUIRED)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs naxgc_core naxgc_raster naxgc_ui_widgets lunasvg)
+target_link_libraries(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE OBS::libobs naxgc_core naxgc_raster naxgc_ui_widgets lunasvg
+)
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE src)
 target_include_directories(${CMAKE_PROJECT_NAME} SYSTEM PRIVATE third_party/obs-websocket)
@@ -211,10 +218,10 @@ if(NAXGC_BUILD_TESTS)
     PRIVATE naxgc_core naxgc_raster naxgc_ui_widgets nlohmann_json::nlohmann_json Qt6::Core Qt6::Gui Qt6::Widgets
   )
   target_compile_definitions(naxgc_core_tests PRIVATE NAXGC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-
-  if(_naxgc_use_pch)
-    target_precompile_headers(naxgc_core_tests PRIVATE <doctest/doctest.h>)
-  endif()
+  target_compile_options(
+    naxgc_core_tests
+    PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
+  )
 
   add_executable(naxgc_perf_tests tests/core/perf_test.cpp)
   target_include_directories(naxgc_perf_tests PRIVATE src)

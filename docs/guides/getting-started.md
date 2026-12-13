@@ -12,7 +12,7 @@
 2. Edite `layout.svg` no Inkscape/Figma mantendo os `id`s (ver [svg-conventions](svg-conventions.md)).
 3. Ajuste `manifest.json` (layers, painel, animações). Com `$schema` configurado, o VS Code valida enquanto você edita.
 4. No OBS: adicionar fonte **NaxGC** → escolher a pasta do template → usar o dock **NaxGC**.
-5. Com hot reload (M8), salve o arquivo e veja o resultado na hora.
+5. Ao salvar alterações no template, clique em **Recarregar** no dock **NaxGC** para aplicar sem reiniciar o OBS (os valores dos controles são preservados).
 
 Leitura: [authoring-templates](authoring-templates.md).
 

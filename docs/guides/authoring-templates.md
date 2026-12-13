@@ -10,7 +10,7 @@ Um template é um pacote com SVG + manifest. Esta página é o passo a passo; a 
 4. **Defina o painel** (textos, cores, botões) com `panel`.
 5. **Crie os clips** de entrada/saída/loops e ligue-os com `triggers`.
 6. **Defina `states`** (fora do ar, temas) e `actions` (`show`, `hide`).
-7. **Teste** no OBS e itere (hot reload).
+7. **Teste** no OBS e itere usando o botão **Recarregar** no painel.
 
 ## Exemplo guiado: linha de texto com barra, máscara e borda
 

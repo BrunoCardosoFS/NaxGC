@@ -5,7 +5,7 @@
 | Thread | O que roda | Pode tocar em |
 |---|---|---|
 | **Gráfica do OBS** | `video_tick`, `video_render`, tudo de `gs_*` | Scene, Animator, Renderer, texturas |
-| **UI (Qt)** | dock, diálogos, `QFileSystemWatcher` | apenas a API pública do Engine (enfileirar) e widgets |
+| **UI (Qt)** | dock, diálogos | apenas a API pública do Engine (enfileirar) e widgets |
 | **WebSocket** | callbacks de requests do vendor `naxgc` | apenas a API pública do Engine (enfileirar) |
 | **Worker de carga** | ler/validar template, ler fontes, parse/probing de SVG (`TemplatePrepareHook`) | apenas dados próprios; entrega resultado por troca atômica (thread única compartilhada entre instâncias) |
 
@@ -49,9 +49,9 @@ Assim o primeiro quadro da animação já mostra o texto novo. Se a re-rasteriza
 3. No `video_tick`: Engine libera texturas antigas (`obs_enter_graphics`), vincula os caches pré-parseados em O(1), aplica `initialState`, publica novo snapshot e agenda na thread UI o registro de fontes não cacheadas + hotkeys + persistência.
 4. Falha em qualquer etapa mantém o template anterior.
 
-## Hot reload
+## Recarga manual
 
-O watcher (thread Qt) detecta mudança → agenda recarga no worker → mesma troca acima, preservando valores atuais dos controles quando a chave ainda existe.
+A recarga do template é sempre explícita (botão "Recarregar" no painel, alteração nas propriedades da fonte ou request `load_template` via WebSocket) → agenda recarga no worker → mesma troca acima, preservando valores atuais dos controles quando a chave ainda existe. Não há watcher automático de arquivos para evitar recargas acidentais durante salvamentos intermediários.
 
 ## Proibições em `video_tick` / `video_render`
 

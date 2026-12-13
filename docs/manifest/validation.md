@@ -78,5 +78,5 @@ Configuráveis em constantes do `core`; mudanças devem ser documentadas aqui.
 ## Comportamento em erro
 
 - **Carga inicial**: instância fica sem template; painel exibe erros.
-- **Recarga (hot reload/troca)**: mantém o template anterior; erros no painel e no log.
+- **Recarga (recarregar/troca)**: mantém o template anterior; erros no painel e no log.
 - Erros nunca interrompem o OBS; o log usa `[NaxGC]` e inclui o código.

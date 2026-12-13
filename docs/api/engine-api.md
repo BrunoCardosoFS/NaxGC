@@ -1,6 +1,6 @@
 # API interna do Engine
 
-Superfície única usada por **painel**, **WebSocket**, **hotkeys** e **hot reload**. Definida em `src/core/engine/engine.hpp`. Nada fora do Engine deve tocar a Scene.
+Superfície única usada por **painel**, **WebSocket** e **hotkeys**. Definida em `src/core/engine/engine.hpp`. Nada fora do Engine deve tocar a Scene.
 
 ## Princípios
 

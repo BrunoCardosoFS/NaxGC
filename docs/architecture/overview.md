@@ -71,7 +71,7 @@ Renderizar GCs animados no OBS com **tempo de quadro previsível**, sem depender
 |---|---|
 | libobs / obs-frontend-api | fonte, gráficos, dock, hotkeys, settings (OBS 30.0+) |
 | obs-websocket-api.h | vendor API |
-| Qt 6 | dock, rasterização de texto, watcher de arquivos (somente Qt 6) |
+| Qt 6 | dock e rasterização de texto (somente Qt 6) |
 | lunasvg | rasterização de nós SVG |
 | nlohmann/json | parse do manifest (somente `core`) |
 | doctest | testes do `core` |

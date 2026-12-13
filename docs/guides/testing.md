@@ -56,7 +56,7 @@ Avaliação do `template/` a 60 fps por N quadros: compara `x`, `opacity`, `scal
 - [ ] 60 fps por 10 min sem *missed/skipped/lagged frames* do plugin
 - [ ] Entrar/Sair repetidos 100× sem vazamento de memória/texturas
 - [ ] Trocar texto durante a animação sem *hitch*
-- [ ] Hot reload de template válido e inválido
+- [ ] Recarga manual de template válido e inválido
 - [ ] Duas instâncias simultâneas (painel + WebSocket com `source`)
 - [ ] Fechar o OBS com GC no ar (sem crash)
 - [ ] Windows, Linux e macOS

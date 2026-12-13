@@ -23,7 +23,7 @@ Abaixo estão listados os marcos de desenvolvimento do **NaxGC**, o ciclo de ver
 | **M5** | **Máscaras:** `gs_texrender` para layer mascarada e máscara, shader `.effect` de composição (`alpha` e `inverse`) e pool de `texrender` sem alocação por quadro. | ✅ |
 | **M6** | **Painel de controle (dock Qt):** seletor de instância, factory de controles (`text`, `number`, `toggle`, `color`, `dropdown`, `button`, `label`), seções colapsáveis, persistência por template e hotkeys do OBS. | ✅ |
 | **M7** | **Controle via obs-websocket:** registro do vendor `naxgc`, requests (`get_state`, `set`, `set_many`, `action`, `play`, `stop`, `load_template`), eventos, sincronismo com o painel e exemplos. | 🔴 |
-| **M8** | **Experiência de autoria:** hot reload (`QFileSystemWatcher`) preservando valores, overlay de debug, mensagens de erro com linha/caminho do JSON, guia de autoria completo e segundo template. | 🔴 |
+| **M8** | **Experiência de autoria:** overlay de debug, mensagens de erro com linha/caminho do JSON, guia de autoria completo e segundo template. | 🔴 |
 | **M9** | **Release 0.1:** empacotamento por plataforma, licença GPL v2, revisão de segurança do carregamento de templates, changelog e documentação de instalação. | 🔴 |
 
 ---
@@ -127,12 +127,11 @@ Cada marco só é marcado como finalizado (✅) quando todos os seus itens e seu
 **Aceite:** mesmo resultado ao acionar pelo painel ou pelo WebSocket, incluindo atualização do painel.
 
 ### 🔴 M8 — Experiência de autoria
-- [ ] Hot reload (`QFileSystemWatcher`) preservando valores dos controles
 - [ ] Overlay de debug (bounding boxes, ids, fps do animator)
 - [ ] Mensagens de erro com linha/caminho do JSON
 - [ ] Guia de autoria completo e segundo template de exemplo
 
-**Aceite:** editar o JSON/SVG e ver o resultado no OBS em menos de 1 s, sem reiniciar.
+**Aceite:** editar o JSON/SVG, clicar em "Recarregar" no painel e ver o resultado (ou erro claro com linha/caminho) sem reiniciar o OBS.
 
 ### 🔴 M9 — Release 0.1
 - [ ] Empacotamento (zip/instalador por plataforma)
@@ -204,7 +203,7 @@ O objetivo da **`v0.1.0`** é entregar o fluxo completo de operação e autoria 
 
 - [x] Dock Qt gerado dinamicamente a partir do `manifest.json` (M6).
 - [ ] Vendor `naxgc` no `obs-websocket` sincronizado com o painel (M7).
-- [ ] Hot reload funcional com preservação de valores e mensagens de erro claras (M8).
+- [ ] Overlay de debug, mensagens de erro claras com linha/caminho do JSON e guia de autoria completo (M8).
 - [ ] Revisão de segurança, empacotamento por plataforma e guia de instalação (M9).
 
 ---

@@ -16,7 +16,7 @@ Geradores de caracteres feitos em HTML rodando no Browser Source (CEF) sofrem co
 - **Máscaras** e **layers aninhadas**.
 - **Painel de controle (dock Qt) gerado do manifest**: campos de texto, cores, toggles, dropdowns, botões, seções.
 - **Controle via obs-websocket** (vendor `naxgc`): o mesmo que o painel faz, Companion/Stream Deck/scripts também fazem.
-- **Hot reload** do template para iterar rápido ao criar GCs.
+- **Recarga sob demanda** do template pelo painel, preservando os valores dos controles.
 
 ## Como funciona (resumo)
 

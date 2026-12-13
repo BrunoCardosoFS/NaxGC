@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
       - name: clang-format check 🐉
         id: clang-format
         uses: ./.github/actions/run-clang-format

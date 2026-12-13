@@ -19,7 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest/doctest.h>
 
-#include <QGuiApplication>
+#include <QApplication>
 
 int main(int argc, char **argv)
 {
@@ -31,7 +31,7 @@ int main(int argc, char **argv)
 
 	int res = 0;
 	{
-		QGuiApplication app(argc, argv);
+		QApplication app(argc, argv);
 
 		doctest::Context context;
 		context.applyCommandLine(argc, argv);

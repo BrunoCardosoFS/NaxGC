@@ -1,0 +1,269 @@
+/*
+NaxGC
+Copyright (C) 2026 Bruno Cardoso <brunocardosofs@gmail.com>
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>
+*/
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QFrame>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSlider>
+#include <QThread>
+
+#include "core/engine/engine.hpp"
+#include "ui/collapsible_section.hpp"
+#include "ui/control_factory.hpp"
+
+using namespace naxgc;
+using namespace naxgc::ui;
+
+namespace {
+
+std::filesystem::path repo_template_dir()
+{
+	return std::filesystem::path(NAXGC_SOURCE_DIR) / "template";
+}
+
+void process_events_for_ms(int ms)
+{
+	QElapsedTimer timer;
+	timer.start();
+	while (timer.elapsed() < ms) {
+		QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+		QThread::msleep(5);
+	}
+	QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+}
+
+const BoundControlWidget *find_binding(const std::vector<BoundControlWidget> &bindings, std::string_view key)
+{
+	for (const auto &b : bindings) {
+		if (b.key == key) {
+			return &b;
+		}
+	}
+	return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("CollapsibleSection toggles collapsed state and builds multi-column grid")
+{
+	CollapsibleSection sec(QStringLiteral("Appearance"), 2, true);
+	CHECK(sec.is_collapsed());
+	CHECK(sec.columns() == 2);
+
+	auto *w1 = new QLabel(QStringLiteral("A"));
+	auto *w2 = new QLabel(QStringLiteral("B"));
+	auto *w3 = new QLabel(QStringLiteral("Full"), &sec);
+	sec.add_control_widget(w1, false);
+	sec.add_control_widget(w2, false);
+	sec.add_control_widget(w3, true);
+
+	sec.set_collapsed(false);
+	CHECK(!sec.is_collapsed());
+	sec.set_collapsed(true);
+	CHECK(sec.is_collapsed());
+}
+
+TEST_CASE("ControlFactory builds template/ panel and syncs without echo")
+{
+	Engine engine;
+	CHECK(engine.load_template(repo_template_dir()).is_ok());
+	engine.wait_for_pending_loads();
+	engine.tick(1.0f / 60.0f);
+
+	const auto tpl = engine.active_template();
+	const auto snap = engine.snapshot();
+	REQUIRE(tpl != nullptr);
+	REQUIRE(tpl->manifest.panel.has_value());
+	REQUIRE(snap != nullptr);
+
+	PanelBuildResult built = build_panel_ui(*tpl->manifest.panel, snap->controls, engine);
+	std::unique_ptr<QWidget> root_guard(built.container);
+
+	REQUIRE(built.sections.size() == 3);
+	CHECK(!built.sections[0]->is_collapsed()); // Conteúdo
+	CHECK(built.sections[1]->is_collapsed());  // Aparência
+	CHECK(!built.sections[2]->is_collapsed()); // Exibição
+
+	const auto *b_linha1 = find_binding(built.bindings, "linha1");
+	const auto *b_tema = find_binding(built.bindings, "tema");
+	const auto *b_cor = find_binding(built.bindings, "cor_borda");
+	const auto *b_aovivo = find_binding(built.bindings, "aovivo");
+	REQUIRE(b_linha1 != nullptr);
+	REQUIRE(b_tema != nullptr);
+	REQUIRE(b_cor != nullptr);
+	REQUIRE(b_aovivo != nullptr);
+
+	// Toggle widget -> Engine
+	auto *cb = qobject_cast<QCheckBox *>(b_aovivo->widget);
+	REQUIRE(cb != nullptr);
+	CHECK(cb->isChecked() == true);
+	cb->setChecked(false);
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<bool>(engine.snapshot()->controls.at("aovivo")) == false);
+
+	// Dropdown widget -> Engine (applies state)
+	auto *combo = qobject_cast<QComboBox *>(b_tema->widget);
+	REQUIRE(combo != nullptr);
+	CHECK(combo->count() == 2);
+	combo->setCurrentIndex(1); // Vermelho -> tema_vermelho
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("tema")) == "tema_vermelho");
+
+	// External update via apply_external_value must NOT echo back to Engine
+	CHECK(engine.set_control("tema", std::string("tema_azul"), ChangeOrigin::WebSocket).is_ok());
+	engine.tick(1.0f / 60.0f);
+	b_tema->apply_external_value(std::string("tema_azul"));
+	CHECK(combo->currentIndex() == 0);
+
+	// Text debounce (~75ms)
+	auto *edit = qobject_cast<QLineEdit *>(b_linha1->widget);
+	REQUIRE(edit != nullptr);
+	edit->setText(QStringLiteral("Temp"));
+	emit edit->textEdited(QStringLiteral("Temp"));
+	// Immediately after textEdited, Engine still has old value
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")).empty());
+
+	// Wait past 75ms debounce
+	process_events_for_ms(110);
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")) == "Temp");
+
+	// External color update
+	auto *color_btn = qobject_cast<QPushButton *>(b_cor->widget);
+	REQUIRE(color_btn != nullptr);
+	b_cor->apply_external_value(Color{0x12, 0x34, 0x56, 0xff});
+	CHECK(color_btn->property("naxgcColorHex").toString() == QStringLiteral("#123456"));
+}
+
+TEST_CASE("ControlFactory supports all 8 control types, submitAction, multiline, slider, and unknown fallback")
+{
+	Engine engine;
+	CHECK(engine.load_template(repo_template_dir()).is_ok());
+	engine.wait_for_pending_loads();
+	engine.tick(1.0f / 60.0f);
+
+	PanelDef custom_panel;
+	custom_panel.title = "All Controls";
+
+	PanelSectionDef sec;
+	sec.title = "Controls";
+	sec.columns = 2;
+
+	ControlDef c_text;
+	c_text.type = ControlType::Text;
+	c_text.key = "linha1";
+	c_text.label = "Quick Line";
+	c_text.submit_action = "show";
+	sec.controls.push_back(c_text);
+
+	ControlDef c_multi;
+	c_multi.type = ControlType::Text;
+	c_multi.key = "linha2";
+	c_multi.label = "Bio";
+	c_multi.multiline = true;
+	c_multi.max_length = 10;
+	sec.controls.push_back(c_multi);
+
+	ControlDef c_num;
+	c_num.type = ControlType::Number;
+	c_num.key = "num_k";
+	c_num.label = "Offset";
+	c_num.min = 0.0;
+	c_num.max = 100.0;
+	c_num.step = 0.5;
+	c_num.slider = true;
+	c_num.unit = "px";
+	c_num.default_value = 25.0;
+	sec.controls.push_back(c_num);
+
+	ControlDef c_lbl;
+	c_lbl.type = ControlType::Label;
+	c_lbl.label = "Static note";
+	sec.controls.push_back(c_lbl);
+
+	ControlDef c_sep;
+	c_sep.type = ControlType::Separator;
+	sec.controls.push_back(c_sep);
+
+	ControlDef c_btn;
+	c_btn.type = ControlType::Button;
+	c_btn.label = "Run Show";
+	c_btn.action = "show";
+	c_btn.style = ButtonStyle::Danger;
+	sec.controls.push_back(c_btn);
+
+	ControlDef c_unknown;
+	c_unknown.type = static_cast<ControlType>(99);
+	c_unknown.key = "future_ctrl";
+	sec.controls.push_back(c_unknown);
+
+	custom_panel.sections.push_back(sec);
+
+	std::vector<std::string> warnings;
+	PanelBuildResult built = build_panel_ui(custom_panel, {}, engine, nullptr,
+						[&warnings](const std::string &w) { warnings.push_back(w); });
+	std::unique_ptr<QWidget> root_guard(built.container);
+
+	CHECK(warnings.size() == 1);
+
+	// Enter on submitAction text control flushes immediately and runs action
+	const auto *b_text = find_binding(built.bindings, "linha1");
+	REQUIRE(b_text != nullptr);
+	auto *line_edit = qobject_cast<QLineEdit *>(b_text->widget);
+	REQUIRE(line_edit != nullptr);
+	line_edit->setText(QStringLiteral("Instant Enter"));
+	emit line_edit->textEdited(QStringLiteral("Instant Enter"));
+	emit line_edit->returnPressed();
+	engine.tick(1.0f / 60.0f);
+
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")) == "Instant Enter");
+	CHECK(!engine.snapshot()->active_clips.empty());
+
+	// Multiline maxLength truncation check
+	const auto *b_multi = find_binding(built.bindings, "linha2");
+	REQUIRE(b_multi != nullptr);
+	auto *plain = qobject_cast<QPlainTextEdit *>(b_multi->widget);
+	REQUIRE(plain != nullptr);
+	plain->setPlainText(QStringLiteral("1234567890ABCDEF"));
+	CHECK(plain->toPlainText() == QStringLiteral("1234567890"));
+
+	// Number spinbox + slider + unit check
+	const auto *b_num = find_binding(built.bindings, "num_k");
+	REQUIRE(b_num != nullptr);
+	auto *spin = qobject_cast<QDoubleSpinBox *>(b_num->widget);
+	REQUIRE(spin != nullptr);
+	CHECK(spin->value() == doctest::Approx(25.0));
+	CHECK(spin->suffix() == QStringLiteral(" px"));
+	b_num->apply_external_value(80.0);
+	CHECK(spin->value() == doctest::Approx(80.0));
+}

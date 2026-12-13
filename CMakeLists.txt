@@ -72,6 +72,10 @@ target_sources(naxgc_core PRIVATE src/core/anim/track_evaluator.hpp src/core/ani
 target_sources(naxgc_core PRIVATE src/core/anim/clip_instance.hpp src/core/anim/clip_instance.cpp)
 target_sources(naxgc_core PRIVATE src/core/anim/action_scheduler.hpp src/core/anim/action_scheduler.cpp)
 target_sources(naxgc_core PRIVATE src/core/anim/animator.hpp src/core/anim/animator.cpp)
+target_sources(naxgc_core PRIVATE src/core/engine/engine_types.hpp src/core/engine/control_persistence.hpp)
+target_sources(naxgc_core PRIVATE src/core/engine/control_persistence.cpp src/core/engine/command_queue.hpp)
+target_sources(naxgc_core PRIVATE src/core/engine/command_queue.cpp src/core/engine/engine.hpp)
+target_sources(naxgc_core PRIVATE src/core/engine/engine.cpp)
 target_include_directories(naxgc_core PUBLIC src)
 target_link_libraries(naxgc_core PRIVATE nlohmann_json::nlohmann_json)
 
@@ -102,6 +106,13 @@ if(ENABLE_QT)
 endif()
 
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.cpp src/obs/naxgc_source.hpp src/obs/naxgc_source.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/obs/settings.hpp src/obs/settings.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/obs/hotkeys.hpp src/obs/hotkeys.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/obs/source_registry.hpp src/obs/source_registry.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/collapsible_section.hpp src/ui/collapsible_section.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/control_factory.hpp src/ui/control_factory.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/instance_selector.hpp src/ui/instance_selector.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/dock.hpp src/ui/dock.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/rasterizer_svg.hpp src/render/rasterizer_svg.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/rasterizer_text.hpp src/render/rasterizer_text.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/texture_cache.hpp src/render/texture_cache.cpp)
@@ -133,12 +144,20 @@ if(NAXGC_BUILD_TESTS)
     tests/core/animator_test.cpp
     tests/core/golden_test.cpp
     tests/core/mask_test.cpp
+    tests/core/engine_test.cpp
+    tests/ui/control_factory_test.cpp
   )
+  set_target_properties(naxgc_core_tests PROPERTIES AUTOMOC ON)
   target_sources(naxgc_core_tests PRIVATE src/render/rasterizer_svg.hpp src/render/rasterizer_svg.cpp)
   target_sources(naxgc_core_tests PRIVATE src/render/rasterizer_text.hpp src/render/rasterizer_text.cpp)
+  target_sources(naxgc_core_tests PRIVATE src/ui/collapsible_section.hpp src/ui/collapsible_section.cpp)
+  target_sources(naxgc_core_tests PRIVATE src/ui/control_factory.hpp src/ui/control_factory.cpp)
   target_include_directories(naxgc_core_tests PRIVATE src)
   target_include_directories(naxgc_core_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
-  target_link_libraries(naxgc_core_tests PRIVATE naxgc_core nlohmann_json::nlohmann_json lunasvg Qt6::Core Qt6::Gui)
+  target_link_libraries(
+    naxgc_core_tests
+    PRIVATE naxgc_core nlohmann_json::nlohmann_json lunasvg Qt6::Core Qt6::Gui Qt6::Widgets
+  )
   target_compile_definitions(naxgc_core_tests PRIVATE NAXGC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
   add_test(NAME naxgc_core_tests COMMAND naxgc_core_tests)

@@ -108,6 +108,12 @@ target_compile_options(
   PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
 )
 
+add_library(naxgc_ws_core STATIC)
+set_property(TARGET naxgc_ws_core PROPERTY POSITION_INDEPENDENT_CODE ON)
+target_sources(naxgc_ws_core PRIVATE src/ws/ws_protocol.hpp src/ws/ws_protocol.cpp)
+target_include_directories(naxgc_ws_core PUBLIC src)
+target_link_libraries(naxgc_ws_core PUBLIC naxgc_core nlohmann_json::nlohmann_json)
+
 set(_naxgc_use_pch ${NAXGC_ENABLE_PCH})
 if(MSVC AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "sccache")
   set(_naxgc_use_pch OFF)
@@ -150,7 +156,7 @@ add_library(${CMAKE_PROJECT_NAME} MODULE)
 find_package(libobs REQUIRED)
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE OBS::libobs naxgc_core naxgc_raster naxgc_ui_widgets lunasvg
+  PRIVATE OBS::libobs naxgc_core naxgc_raster naxgc_ui_widgets naxgc_ws_core lunasvg
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE src)
@@ -182,6 +188,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ui/dock.hpp src/ui/dock.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/texture_cache.hpp src/render/texture_cache.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/texrender_pool.hpp src/render/texrender_pool.cpp)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/render/renderer.hpp src/render/renderer.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ws/obs_data_json.hpp src/ws/obs_data_json.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ws/requests.hpp src/ws/requests.cpp)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/ws/vendor.hpp src/ws/vendor.cpp)
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
 
@@ -210,12 +219,21 @@ if(NAXGC_BUILD_TESTS)
     tests/core/mask_test.cpp
     tests/core/engine_test.cpp
     tests/ui/control_factory_test.cpp
+    tests/ws/ws_protocol_test.cpp
   )
   target_include_directories(naxgc_core_tests PRIVATE src)
   target_include_directories(naxgc_core_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
   target_link_libraries(
     naxgc_core_tests
-    PRIVATE naxgc_core naxgc_raster naxgc_ui_widgets nlohmann_json::nlohmann_json Qt6::Core Qt6::Gui Qt6::Widgets
+    PRIVATE
+      naxgc_core
+      naxgc_raster
+      naxgc_ui_widgets
+      naxgc_ws_core
+      nlohmann_json::nlohmann_json
+      Qt6::Core
+      Qt6::Gui
+      Qt6::Widgets
   )
   target_compile_definitions(naxgc_core_tests PRIVATE NAXGC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_compile_options(

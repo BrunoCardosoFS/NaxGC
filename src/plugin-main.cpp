@@ -18,11 +18,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
-#include <obs-websocket-api.h>
 #include <plugin-support.h>
 
 #include "obs/naxgc_source.hpp"
 #include "ui/dock.hpp"
+#include "ws/vendor.hpp"
 
 OBS_DECLARE_MODULE()
 
@@ -30,12 +30,14 @@ bool obs_module_load(void)
 {
 	obs_register_source(&naxgc::naxgc_source_info);
 	naxgc::ui::register_dock();
+	naxgc::ws::register_vendor();
 	blog(LOG_INFO, "[NaxGC] plugin loaded successfully (version %s)", PLUGIN_VERSION);
 	return true;
 }
 
 void obs_module_unload(void)
 {
+	naxgc::ws::unregister_vendor();
 	naxgc::ui::unregister_dock();
 	blog(LOG_INFO, "[NaxGC] plugin unloaded");
 }

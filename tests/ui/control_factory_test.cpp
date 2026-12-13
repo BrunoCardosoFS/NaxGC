@@ -274,3 +274,79 @@ TEST_CASE("ControlFactory supports all 8 control types, submitAction, multiline,
 	process_events_for_ms(100);
 	spin->setValue(50.0);
 }
+
+TEST_CASE("ControlFactory widgets stay synchronized with WebSocket updates without echo")
+{
+	struct RelaySink final : public EventSink {
+		std::vector<BoundControlWidget> *bindings{nullptr};
+		std::vector<StateChangedEvent> received;
+
+		void on_engine_event(const EngineEvent &event) override
+		{
+			if (const auto *sc = std::get_if<StateChangedEvent>(&event)) {
+				received.push_back(*sc);
+				if (bindings && !sc->key.empty()) {
+					for (const auto &b : *bindings) {
+						if (b.key == sc->key && b.apply_external_value) {
+							b.apply_external_value(sc->value);
+						}
+					}
+				}
+			}
+		}
+	};
+
+	auto engine = std::make_shared<Engine>();
+	REQUIRE(engine->load_template(repo_template_dir()).is_ok());
+	engine->wait_for_pending_loads();
+	engine->tick(1.0f / 60.0f);
+
+	const auto tpl = engine->active_template();
+	REQUIRE(tpl != nullptr);
+	REQUIRE(tpl->manifest.panel.has_value());
+
+	PanelBuildResult built =
+		build_panel_ui(*tpl->manifest.panel, engine->snapshot()->controls, engine, nullptr, nullptr);
+	std::unique_ptr<QWidget> root_guard(built.container);
+
+	RelaySink sink;
+	sink.bindings = &built.bindings;
+	engine->subscribe(&sink);
+
+	// 1. WebSocket set_control (text, toggle, color)
+	REQUIRE(engine->set_control("linha1", std::string("WS Title"), ChangeOrigin::WebSocket).is_ok());
+	REQUIRE(engine->set_control("aovivo", false, ChangeOrigin::WebSocket).is_ok());
+	REQUIRE(engine->set_control("cor_borda", std::string("#224466"), ChangeOrigin::WebSocket).is_ok());
+	// 2. WebSocket set_property (reverse sync to text control)
+	REQUIRE(engine->set_property("layers.linha2texto.text", std::string("WS Subtitle"), ChangeOrigin::WebSocket)
+			.is_ok());
+	// 3. WebSocket apply_state (reverse sync to dropdown)
+	REQUIRE(engine->apply_state("tema_vermelho", ChangeOrigin::WebSocket).is_ok());
+
+	engine->tick(1.0f / 60.0f);
+	process_events_for_ms(20);
+
+	auto *edit1 = qobject_cast<QLineEdit *>(find_binding(built.bindings, "linha1")->widget);
+	auto *edit2 = qobject_cast<QLineEdit *>(find_binding(built.bindings, "linha2")->widget);
+	auto *toggle = qobject_cast<QCheckBox *>(find_binding(built.bindings, "aovivo")->widget);
+	auto *color_btn = qobject_cast<QPushButton *>(find_binding(built.bindings, "cor_borda")->widget);
+	auto *combo = qobject_cast<QComboBox *>(find_binding(built.bindings, "tema")->widget);
+	REQUIRE(edit1 != nullptr);
+	REQUIRE(edit2 != nullptr);
+	REQUIRE(toggle != nullptr);
+	REQUIRE(color_btn != nullptr);
+	REQUIRE(combo != nullptr);
+
+	CHECK(edit1->text() == QStringLiteral("WS Title"));
+	CHECK(edit2->text() == QStringLiteral("WS Subtitle"));
+	CHECK(toggle->isChecked() == false);
+	CHECK(color_btn->property("naxgcColorHex").toString() == QStringLiteral("#224466"));
+	CHECK(combo->currentText() == QStringLiteral("Vermelho"));
+
+	// Ensure apply_external_value blocked signals and did NOT echo ChangeOrigin::Ui commands back to Engine
+	sink.received.clear();
+	engine->tick(1.0f / 60.0f);
+	CHECK(sink.received.empty());
+
+	engine->unsubscribe(&sink);
+}

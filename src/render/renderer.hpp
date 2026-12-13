@@ -44,10 +44,10 @@ public:
 	Renderer &operator=(const Renderer &) = delete;
 
 	/**
-	 * Loads a validated template into the renderer, building the Scene, SvgRasterizer,
-	 * and TextRasterizer, and marking all layers dirty for initial rasterization.
+	 * Configures the renderer for a validated template, initializing SvgRasterizer and
+	 * TextRasterizer, populating `scene` rest bboxes, and resetting TextureCache.
 	 */
-	void set_template(std::shared_ptr<const LoadedTemplate> tpl, bool apply_initial_state = false);
+	void set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &scene);
 
 	/**
 	 * Unloads the current template and frees all GPU textures.
@@ -56,35 +56,31 @@ public:
 
 	bool has_template() const noexcept { return active_template_ != nullptr; }
 
-	Scene &scene() noexcept { return scene_; }
-	const Scene &scene() const noexcept { return scene_; }
-
 	/**
 	 * Re-rasterizes any layers marked `content_dirty` (up to `max_layers_per_frame`)
 	 * and uploads their updated bitmaps to `TextureCache`.
 	 * Must be called inside the OBS graphics context (`video_render` or `obs_enter_graphics`).
 	 */
-	void update_dirty_layers_in_graphics(uint32_t output_width, uint32_t output_height,
+	void update_dirty_layers_in_graphics(Scene &scene, uint32_t output_width, uint32_t output_height,
 					     std::size_t max_layers_per_frame = kDefaultMaxRerastersPerFrame);
 
 	/**
 	 * Draws all visible non-mask layers in SVG z-order using GPU matrices and premultiplied alpha blending.
 	 * Must be called inside `video_render`.
 	 */
-	void render(uint32_t output_width, uint32_t output_height);
+	void render(Scene &scene, uint32_t output_width, uint32_t output_height);
 
 private:
 	bool ensure_effect_in_graphics();
 	bool ensure_mask_effect_in_graphics();
 	void draw_slot_with_matrix(const LayerTextureSlot &slot, const Mat2D &canvas_to_output,
 				   const Mat2D &world_matrix, double opacity, bool linear_srgb);
-	void draw_masked_layer(std::size_t layer_index, uint32_t output_width, uint32_t output_height,
-			       const Mat2D &canvas_to_output, bool linear_srgb);
+	void draw_masked_layer(const Scene &scene, std::size_t layer_index, uint32_t output_width,
+			       uint32_t output_height, const Mat2D &canvas_to_output, bool linear_srgb);
 	void draw_mask_composite(gs_texture_t *layer_tex, gs_texture_t *mask_tex, uint32_t width, uint32_t height,
 				 MaskMode mode, bool linear_srgb);
 
 	std::shared_ptr<const LoadedTemplate> active_template_;
-	Scene scene_;
 	SvgRasterizer svg_rasterizer_;
 	TextRasterizer text_rasterizer_;
 	TextureCache texture_cache_;

@@ -242,7 +242,7 @@ Renderer::~Renderer()
 	}
 }
 
-void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, bool apply_initial_state)
+void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &scene)
 {
 	if (!tpl) {
 		clear();
@@ -250,11 +250,10 @@ void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, bool appl
 	}
 
 	active_template_ = std::move(tpl);
-	scene_ = Scene::from_template(*active_template_, apply_initial_state);
 	svg_rasterizer_ = SvgRasterizer(*active_template_);
-	svg_rasterizer_.populate_scene_rest_bboxes(scene_);
+	svg_rasterizer_.populate_scene_rest_bboxes(scene);
 	text_rasterizer_ = TextRasterizer(*active_template_);
-	texture_cache_.reset(scene_.layers().size());
+	texture_cache_.reset(scene.layers().size());
 
 	implicit_bg_dirty_ = svg_rasterizer_.has_implicit_background();
 	last_canvas_scale_x_ = 0.0;
@@ -264,7 +263,6 @@ void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, bool appl
 void Renderer::clear()
 {
 	active_template_.reset();
-	scene_ = Scene{};
 	svg_rasterizer_ = SvgRasterizer{};
 	text_rasterizer_ = TextRasterizer{};
 	texture_cache_.clear();
@@ -316,15 +314,15 @@ bool Renderer::ensure_mask_effect_in_graphics()
 	return mask_image_param_ != nullptr && mask_target_param_ != nullptr;
 }
 
-void Renderer::update_dirty_layers_in_graphics(uint32_t output_width, uint32_t output_height,
+void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_width, uint32_t output_height,
 					       std::size_t max_layers_per_frame)
 {
 	if (!active_template_) {
 		return;
 	}
 
-	const double cw = static_cast<double>(std::max(1u, scene_.canvas().width));
-	const double ch = static_cast<double>(std::max(1u, scene_.canvas().height));
+	const double cw = static_cast<double>(std::max(1u, scene.canvas().width));
+	const double ch = static_cast<double>(std::max(1u, scene.canvas().height));
 	const double scale_x = static_cast<double>(std::max(1u, output_width)) / cw;
 	const double scale_y = static_cast<double>(std::max(1u, output_height)) / ch;
 
@@ -332,7 +330,7 @@ void Renderer::update_dirty_layers_in_graphics(uint32_t output_width, uint32_t o
 		last_canvas_scale_x_ = scale_x;
 		last_canvas_scale_y_ = scale_y;
 		implicit_bg_dirty_ = svg_rasterizer_.has_implicit_background();
-		for (auto &layer : scene_.layers()) {
+		for (auto &layer : scene.layers()) {
 			layer.content_dirty = true;
 		}
 	}
@@ -344,11 +342,11 @@ void Renderer::update_dirty_layers_in_graphics(uint32_t output_width, uint32_t o
 	}
 
 	std::size_t rerastered_count = 0;
-	for (std::size_t i = 0; i < scene_.layers().size(); ++i) {
+	for (std::size_t i = 0; i < scene.layers().size(); ++i) {
 		if (rerastered_count >= max_layers_per_frame) {
 			break;
 		}
-		SceneLayer &layer = scene_.layers()[i];
+		SceneLayer &layer = scene.layers()[i];
 		if (!layer.content_dirty) {
 			continue;
 		}
@@ -441,10 +439,10 @@ void Renderer::draw_mask_composite(gs_texture_t *layer_tex, gs_texture_t *mask_t
 	gs_technique_end(tech);
 }
 
-void Renderer::draw_masked_layer(std::size_t layer_index, uint32_t output_width, uint32_t output_height,
-				 const Mat2D &canvas_to_output, bool linear_srgb)
+void Renderer::draw_masked_layer(const Scene &scene, std::size_t layer_index, uint32_t output_width,
+				 uint32_t output_height, const Mat2D &canvas_to_output, bool linear_srgb)
 {
-	const SceneLayer &layer = scene_.layers()[layer_index];
+	const SceneLayer &layer = scene.layers()[layer_index];
 	const LayerTextureSlot *layer_slot = texture_cache_.get(layer_index);
 	if (layer_slot == nullptr || !layer_slot->has_content) {
 		return;
@@ -457,13 +455,13 @@ void Renderer::draw_masked_layer(std::size_t layer_index, uint32_t output_width,
 	}
 
 	const std::size_t mask_index = *layer.mask_layer_index;
-	if (mask_index >= scene_.layers().size()) {
+	if (mask_index >= scene.layers().size()) {
 		draw_slot_with_matrix(*layer_slot, canvas_to_output, layer.world_matrix, layer.effective_opacity,
 				      linear_srgb);
 		return;
 	}
 
-	const SceneLayer &mask_layer = scene_.layers()[mask_index];
+	const SceneLayer &mask_layer = scene.layers()[mask_index];
 	const LayerTextureSlot *mask_slot = texture_cache_.get(mask_index);
 
 	const bool mask_invisible = (!mask_layer.effective_visible || mask_layer.effective_opacity <= 0.0 ||
@@ -533,7 +531,7 @@ void Renderer::draw_masked_layer(std::size_t layer_index, uint32_t output_width,
 	texrender_pool_.release_all();
 }
 
-void Renderer::render(uint32_t output_width, uint32_t output_height)
+void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_height)
 {
 	if (!active_template_ || output_width == 0 || output_height == 0) {
 		return;
@@ -543,11 +541,11 @@ void Renderer::render(uint32_t output_width, uint32_t output_height)
 		return;
 	}
 
-	update_dirty_layers_in_graphics(output_width, output_height);
-	scene_.evaluate_transforms();
+	update_dirty_layers_in_graphics(scene, output_width, output_height);
+	scene.evaluate_transforms();
 
-	const double cw = static_cast<double>(std::max(1u, scene_.canvas().width));
-	const double ch = static_cast<double>(std::max(1u, scene_.canvas().height));
+	const double cw = static_cast<double>(std::max(1u, scene.canvas().width));
+	const double ch = static_cast<double>(std::max(1u, scene.canvas().height));
 	const Mat2D canvas_to_output =
 		Mat2D::scale(static_cast<double>(output_width) / cw, static_cast<double>(output_height) / ch);
 
@@ -565,8 +563,8 @@ void Renderer::render(uint32_t output_width, uint32_t output_height)
 	}
 
 	// Draw visible non-mask layers in SVG z-order
-	for (std::size_t i = 0; i < scene_.layers().size(); ++i) {
-		const SceneLayer &layer = scene_.layers()[i];
+	for (std::size_t i = 0; i < scene.layers().size(); ++i) {
+		const SceneLayer &layer = scene.layers()[i];
 		if (layer.role == LayerRole::Mask) {
 			continue;
 		}
@@ -575,7 +573,7 @@ void Renderer::render(uint32_t output_width, uint32_t output_height)
 		}
 
 		if (layer.mask_layer_index.has_value()) {
-			draw_masked_layer(i, output_width, output_height, canvas_to_output, linear_srgb);
+			draw_masked_layer(scene, i, output_width, output_height, canvas_to_output, linear_srgb);
 		} else {
 			const LayerTextureSlot *slot = texture_cache_.get(i);
 			if (slot != nullptr && slot->has_content) {

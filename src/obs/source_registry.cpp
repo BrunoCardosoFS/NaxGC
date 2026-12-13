@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "obs/source_registry.hpp"
 
 #include <algorithm>
+#include <system_error>
 #include <utility>
 
 namespace naxgc {
@@ -185,6 +186,123 @@ std::shared_ptr<SourceRecord> SourceRegistry::find_by_name(std::string_view name
 		}
 	}
 	return nullptr;
+}
+
+void SourceRegistry::remember_template_path(const std::filesystem::path &dir)
+{
+	if (dir.empty()) {
+		return;
+	}
+	std::error_code ec;
+	const std::filesystem::path canon = std::filesystem::canonical(dir, ec);
+	if (ec || !std::filesystem::is_directory(canon, ec) || ec) {
+		return;
+	}
+
+	std::lock_guard<std::mutex> lock(mutex_);
+	for (const auto &entry : known_templates_) {
+		std::error_code eq_ec;
+		if (std::filesystem::equivalent(entry.canonical_dir, canon, eq_ec) && !eq_ec) {
+			return;
+		}
+	}
+	known_templates_.push_back(KnownTemplateEntry{"", "", "", canon});
+}
+
+void SourceRegistry::remember_loaded_template(const std::filesystem::path &dir, std::string id, std::string name,
+					      std::string version)
+{
+	if (dir.empty()) {
+		return;
+	}
+	std::error_code ec;
+	const std::filesystem::path canon = std::filesystem::canonical(dir, ec);
+	if (ec || !std::filesystem::is_directory(canon, ec) || ec) {
+		return;
+	}
+
+	std::lock_guard<std::mutex> lock(mutex_);
+	for (auto it = known_templates_.begin(); it != known_templates_.end(); ++it) {
+		std::error_code eq_ec;
+		if (std::filesystem::equivalent(it->canonical_dir, canon, eq_ec) && !eq_ec) {
+			KnownTemplateEntry updated = *it;
+			updated.id = std::move(id);
+			updated.name = std::move(name);
+			updated.version = std::move(version);
+			updated.canonical_dir = canon;
+			// Move to back so resolve_allowed_template_by_id prefers the most recently loaded path
+			known_templates_.erase(it);
+			known_templates_.push_back(std::move(updated));
+			return;
+		}
+	}
+	known_templates_.push_back(KnownTemplateEntry{std::move(id), std::move(name), std::move(version), canon});
+}
+
+std::vector<KnownTemplateEntry> SourceRegistry::list_known_templates() const
+{
+	std::vector<KnownTemplateEntry> result;
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		// Deduplicate by id from back to front (preferring most recently loaded entry)
+		for (auto it = known_templates_.rbegin(); it != known_templates_.rend(); ++it) {
+			if (it->id.empty()) {
+				continue;
+			}
+			const bool already_added =
+				std::any_of(result.begin(), result.end(),
+					    [&](const KnownTemplateEntry &e) { return e.id == it->id; });
+			if (!already_added) {
+				result.push_back(*it);
+			}
+		}
+	}
+	std::sort(result.begin(), result.end(), [](const KnownTemplateEntry &a, const KnownTemplateEntry &b) {
+		if (a.name != b.name) {
+			return a.name < b.name;
+		}
+		return a.id < b.id;
+	});
+	return result;
+}
+
+std::optional<std::filesystem::path> SourceRegistry::resolve_allowed_template_by_id(std::string_view id) const
+{
+	if (id.empty()) {
+		return std::nullopt;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	for (auto it = known_templates_.rbegin(); it != known_templates_.rend(); ++it) {
+		if (it->id == id) {
+			std::error_code ec;
+			if (std::filesystem::is_directory(it->canonical_dir, ec) && !ec) {
+				return it->canonical_dir;
+			}
+		}
+	}
+	return std::nullopt;
+}
+
+std::optional<std::filesystem::path> SourceRegistry::resolve_allowed_template_by_path(std::string_view raw_path) const
+{
+	if (raw_path.empty()) {
+		return std::nullopt;
+	}
+	std::error_code ec;
+	const std::filesystem::path requested = std::filesystem::u8path(raw_path.begin(), raw_path.end());
+	const std::filesystem::path canon = std::filesystem::canonical(requested, ec);
+	if (ec || !std::filesystem::is_directory(canon, ec) || ec) {
+		return std::nullopt;
+	}
+
+	std::lock_guard<std::mutex> lock(mutex_);
+	for (auto it = known_templates_.rbegin(); it != known_templates_.rend(); ++it) {
+		std::error_code eq_ec;
+		if (std::filesystem::equivalent(it->canonical_dir, canon, eq_ec) && !eq_ec) {
+			return it->canonical_dir;
+		}
+	}
+	return std::nullopt;
 }
 
 void SourceRegistry::subscribe(SourceRegistryListener *listener)

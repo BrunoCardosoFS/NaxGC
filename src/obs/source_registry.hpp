@@ -19,8 +19,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +35,13 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 namespace naxgc {
 
+struct KnownTemplateEntry {
+	std::string id;
+	std::string name;
+	std::string version;
+	std::filesystem::path canonical_dir;
+};
+
 struct SourceRecord {
 	uint64_t instance_id{0};
 	std::string name;
@@ -40,6 +50,7 @@ struct SourceRecord {
 	obs_weak_source_t *weak_source{nullptr};
 	std::vector<Diagnostic> last_errors;
 	std::vector<Diagnostic> last_warnings;
+	std::function<Result<void>(const std::filesystem::path &)> load_template_fn;
 	mutable std::mutex mutex;
 
 	~SourceRecord()
@@ -79,6 +90,25 @@ struct SourceRecord {
 		std::lock_guard<std::mutex> lock(mutex);
 		return last_warnings;
 	}
+
+	void set_load_template_handler(std::function<Result<void>(const std::filesystem::path &)> fn)
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		load_template_fn = std::move(fn);
+	}
+
+	Result<void> request_load_template(const std::filesystem::path &dir) const
+	{
+		std::function<Result<void>(const std::filesystem::path &)> fn;
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			fn = load_template_fn;
+		}
+		if (!fn) {
+			return Result<void>::err(Error{"NXG-R010", "NaxGC source is no longer available"});
+		}
+		return fn(dir);
+	}
 };
 
 class SourceRegistryListener {
@@ -106,6 +136,13 @@ public:
 	std::shared_ptr<SourceRecord> find_by_id(uint64_t instance_id) const;
 	std::shared_ptr<SourceRecord> find_by_name(std::string_view name) const;
 
+	void remember_template_path(const std::filesystem::path &dir);
+	void remember_loaded_template(const std::filesystem::path &dir, std::string id, std::string name,
+				      std::string version);
+	std::vector<KnownTemplateEntry> list_known_templates() const;
+	std::optional<std::filesystem::path> resolve_allowed_template_by_id(std::string_view id) const;
+	std::optional<std::filesystem::path> resolve_allowed_template_by_path(std::string_view raw_path) const;
+
 	void subscribe(SourceRegistryListener *listener);
 	void unsubscribe(SourceRegistryListener *listener);
 
@@ -115,6 +152,7 @@ private:
 	mutable std::mutex mutex_;
 	uint64_t next_id_{0};
 	std::vector<std::shared_ptr<SourceRecord>> records_;
+	std::vector<KnownTemplateEntry> known_templates_;
 	std::vector<SourceRegistryListener *> listeners_;
 };
 

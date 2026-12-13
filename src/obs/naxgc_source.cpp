@@ -102,8 +102,10 @@ struct SourceSharedState {
 	std::string status_text{"No template folder selected."};
 	enum obs_text_info_type status_info_type { OBS_TEXT_INFO_NORMAL };
 	std::string last_evaluated_path;
+	std::string pending_template_path_sync;
 	std::atomic<bool> persist_sync_scheduled{false};
 	std::atomic<bool> status_sync_scheduled{false};
+	std::atomic<bool> template_path_sync_scheduled{false};
 
 	~SourceSharedState()
 	{
@@ -121,6 +123,7 @@ struct UiSyncTask {
 	bool register_fonts{false};
 	bool sync_status{false};
 	bool sync_persisted{false};
+	bool sync_template_path{false};
 };
 
 void run_ui_sync_task(void *param)
@@ -136,9 +139,11 @@ void run_ui_sync_task(void *param)
 		}
 
 		std::string status_copy;
+		std::string template_path_copy;
 		PersistedControlsByTemplate map_copy;
 		bool do_status = task->sync_status;
 		bool do_persisted = task->sync_persisted;
+		bool do_template_path = task->sync_template_path;
 		{
 			std::lock_guard<std::mutex> lock(shared->mutex);
 			if (shared->destroyed) {
@@ -150,11 +155,17 @@ void run_ui_sync_task(void *param)
 			if (shared->persist_sync_scheduled.exchange(false, std::memory_order_acq_rel)) {
 				do_persisted = true;
 			}
+			if (shared->template_path_sync_scheduled.exchange(false, std::memory_order_acq_rel)) {
+				do_template_path = true;
+			}
 			if (do_status) {
 				status_copy = shared->status_text;
 			}
 			if (do_persisted) {
 				map_copy = shared->persisted_controls;
+			}
+			if (do_template_path) {
+				template_path_copy = shared->pending_template_path_sync;
 			}
 		}
 
@@ -162,16 +173,20 @@ void run_ui_sync_task(void *param)
 			TextRasterizer::register_fonts_on_ui(*task->tpl);
 		}
 
-		if (do_status || do_persisted || task->sync_hotkeys) {
+		if (do_status || do_persisted || do_template_path || task->sync_hotkeys) {
 			obs_source_t *src = shared->weak_source ? obs_weak_source_get_source(shared->weak_source)
 								: nullptr;
 			if (!src) {
 				return;
 			}
 
-			if (do_status || do_persisted) {
+			if (do_status || do_persisted || do_template_path) {
 				obs_data_t *settings = obs_source_get_settings(src);
 				if (settings) {
+					if (do_template_path) {
+						obs_data_set_string(settings, "template_path",
+								    template_path_copy.c_str());
+					}
 					if (do_status) {
 						obs_data_set_string(settings, "template_status", status_copy.c_str());
 					}
@@ -254,6 +269,16 @@ private:
 		if (shared_->registry_record) {
 			SourceRegistry::instance().update_diagnostics(shared_->registry_record->instance_id, {},
 								      ev.warnings);
+		}
+
+		if (tpl && shared_->engine) {
+			const auto info = shared_->engine->template_info();
+			if (!info.directory.empty()) {
+				SourceRegistry::instance().remember_loaded_template(info.directory,
+										    tpl->manifest.meta.id,
+										    tpl->manifest.meta.name,
+										    tpl->manifest.meta.version);
+			}
 		}
 
 		if (tpl) {
@@ -519,10 +544,13 @@ static void naxgc_source_update(void *data, obs_data_t *settings)
 				SourceRegistry::instance().update_diagnostics(
 					context->shared->registry_record->instance_id, {}, {});
 			}
-		} else if (path_changed) {
-			obs_data_set_string(settings, "template_status", "Loading template...");
+		} else {
 			const std::filesystem::path fs_path = std::filesystem::u8path(new_path.begin(), new_path.end());
-			context->shared->engine->load_template(fs_path, std::move(persisted_copy), false);
+			SourceRegistry::instance().remember_template_path(fs_path);
+			if (path_changed) {
+				obs_data_set_string(settings, "template_status", "Loading template...");
+				context->shared->engine->load_template(fs_path, std::move(persisted_copy), false);
+			}
 		}
 
 		blog(LOG_INFO, "[NaxGC] Source updated: %ux%u, template='%s', reset_on_show=%s", new_w, new_h,
@@ -589,6 +617,49 @@ static void *naxgc_source_create(obs_data_t *settings, obs_source_t *source)
 		context->shared->registry_record =
 			SourceRegistry::instance().register_source(source, context->shared->engine, path ? path : "");
 
+		if (context->shared->registry_record) {
+			std::weak_ptr<SourceSharedState> weak_shared = context->shared;
+			const uint64_t instance_id = context->shared->registry_record->instance_id;
+			context->shared->registry_record->set_load_template_handler(
+				[weak_shared, instance_id](const std::filesystem::path &dir) -> Result<void> {
+					auto shared = weak_shared.lock();
+					if (!shared || !shared->engine) {
+						return Result<void>::err(
+							Error{"NXG-R010", "NaxGC source is no longer available"});
+					}
+
+					const std::string path_str = dir.u8string();
+					PersistedControlsByTemplate persisted_copy;
+					bool need_task = false;
+					{
+						std::lock_guard<std::mutex> lock(shared->mutex);
+						if (shared->destroyed) {
+							return Result<void>::err(Error{
+								"NXG-R010", "NaxGC source is no longer available"});
+						}
+						shared->last_evaluated_path = path_str;
+						shared->status_text = "Loading template...";
+						shared->status_info_type = OBS_TEXT_INFO_NORMAL;
+						persisted_copy = shared->persisted_controls;
+						shared->pending_template_path_sync = path_str;
+						const bool prev_path = shared->template_path_sync_scheduled.exchange(
+							true, std::memory_order_acq_rel);
+						const bool prev_status = shared->status_sync_scheduled.exchange(
+							true, std::memory_order_acq_rel);
+						need_task = !prev_path || !prev_status;
+					}
+
+					SourceRegistry::instance().update_template_path(instance_id, path_str);
+					auto res = shared->engine->load_template(dir, std::move(persisted_copy), false);
+					if (need_task) {
+						auto *task = new UiSyncTask{shared, nullptr, false, false,
+									    true,   false,   true};
+						obs_queue_task(OBS_TASK_UI, &run_ui_sync_task, task, false);
+					}
+					return res;
+				});
+		}
+
 		if (signal_handler_t *sh = obs_source_get_signal_handler(source)) {
 			signal_handler_connect(sh, "rename", &on_source_renamed, raw_ctx);
 		}
@@ -625,6 +696,7 @@ static void naxgc_source_destroy(void *data)
 				context->shared->destroyed = true;
 			}
 			if (context->shared->registry_record) {
+				context->shared->registry_record->set_load_template_handler(nullptr);
 				SourceRegistry::instance().unregister_source(
 					context->shared->registry_record->instance_id);
 				context->shared->registry_record.reset();

@@ -5,28 +5,29 @@ Implementado em `src/render/`. Toda chamada `gs_*` roda na thread gráfica.
 ## Visão geral
 
 ```
-Carga (worker)            Tick (gráfica)                 Render (gráfica)
-SVG ──► nós por id  ─►  layers sujas?  ─► rasteriza ─►  para cada layer em z-order:
-fontes ─► QFontDatabase     (texto/cor)    (lunasvg/Qt)     matriz × opacidade × (máscara?)
-                                              │               gs_draw_sprite
-                                              ▼
-                                       gs_texture_t (cache)
+Carga (worker)                 Tick (gráfica)                 Render (gráfica)
+SVG ──► prepare() + bboxes ─►  layers sujas?  ─► rasteriza ─►  para cada layer em z-order:
+fontes ─► FontRegistry (UI)     (texto/cor)     (DOM lunasvg/Qt) matriz × opacidade × (máscara 1-pass)
+                                                   │               gs_draw_sprite
+                                                   ▼
+                                            gs_texture_t (cache)
 ```
 
 ## Rasterização
 
 ### Layers `svg`
-- Para cada layer, renderiza **apenas o nó** (e descendentes que não sejam outras layers) com lunasvg: `getElementById(id)` → bbox → bitmap.
+- Para cada layer, renderiza **apenas o nó** (e descendentes que não sejam outras layers) com lunasvg: `getElementById(id)` → bbox → bitmap (escrita direta sem cópia extra no buffer final).
+- Na preparação off-thread (`SvgRasterizer::prepare`), o documento SVG isolado por layer já é pré-parseado em `CachedLayerSvgDoc` e os bboxes de repouso são calculados fora da thread gráfica.
 - **Isolamento de nós aninhados:** para preservar filtros, gradientes, `<defs>` e transformações acumuladas, os nós ancestrais até o `<svg>` raiz permanecem visíveis (`display` normal), enquanto elementos irmãos fora da linhagem são ocultados.
 - **Prevenção de duplicatas:** se um grupo SVG contiver filhos que foram declarados como layers próprias no manifest, esses elementos filhos recebem `display="none"` durante a rasterização da camada-pai, impedindo que os pixels dos filhos sejam "queimados" na textura do pai.
-- Textura com **bbox justo** (+ margem de 1–2 px para antialias) em vez de canvas inteiro; guarda o `offset` (posição do bbox no canvas obtida via `elem.getBBox().transformed(elem.getAbsoluteTransform())`) para desenhar no lugar certo. Reduz memória e tempo de upload.
+- Textura com **bbox justo** (+ margem de 2 px para antialias) em vez de canvas inteiro; guarda o `offset` (posição do bbox no canvas obtida via `elem.getBBox().transformed(elem.getAbsoluteTransform())`) para desenhar no lugar certo. Reduz memória e tempo de upload.
 - Formato: BGRA 8 bits, alfa **pré-multiplicado**.
-- Mudança de `fill`/`stroke`/`strokeWidth` → reescreve o atributo no nó (cópia do documento) e re-rasteriza **só essa layer**.
+- Mudança de `fill`/`stroke`/`strokeWidth` → para formas diretas (`rect`, `path`, `circle`, etc.), aplica `setAttribute` + `updateLayout()` no DOM `lunasvg` em cache sem re-parsear o XML; para grupos complexos, reescreve e re-rasteriza **só essa layer**.
 
 ### Layers `text`
-- Quadro vem do `<rect id="txt_*">` (bbox no SVG). Texto desenhado com `QPainter` em `QImage` (ARGB32 pré-multiplicado) do tamanho do quadro.
-- Fonte: família + peso + tamanho; fontes do pacote carregadas com `QFontDatabase::addApplicationFontFromData` (isoladas por template quando possível).
-- Overflow: `shrink` (reduz até `minSize`), `clip`, `ellipsis`, `wrap` (com `maxLines`).
+- Quadro vem do `<rect id="txt_*">` (bbox no SVG). Texto desenhado com `QPainter` em `QImage` (ARGB32 pré-multiplicado) do tamanho do quadro (cópia em bloco único quando stride é contíguo).
+- Fonte: família + peso + tamanho; fontes do pacote são deduplicadas por hash no `FontRegistry` e carregadas na thread UI via `QFontDatabase::addApplicationFontFromData` (zero chamadas de fonte na thread gráfica).
+- Overflow: `shrink` (reduz até `minSize` via busca binária em ≤ 8 passos), `clip`, `ellipsis`, `wrap` (com `maxLines`).
 - Alinhamento horizontal/vertical, `letterSpacing`, `lineHeight`, `uppercase`.
 
 ### Escala e qualidade (estratégia híbrida)
@@ -37,9 +38,10 @@ fontes ─► QFontDatabase     (texto/cor)    (lunasvg/Qt)     matriz × opacid
 
 ## Texturas e cache
 
-- `TextureCache`: uma textura por layer; criada/atualizada com `gs_texture_create`/`gs_texture_set_image` dentro do contexto gráfico.
-- Re-rasterização só quando `dirty`. Limite de re-rasterizações por tick configurável (para não estourar frame time quando várias mudam juntas).
+- `TextureCache`: uma textura por layer; layers SVG puramente estáticas são criadas como imutáveis (flag `0`), enquanto layers `text` ou SVG com mutações dinâmicas usam `GS_DYNAMIC` e atualização in-place via `gs_texture_set_image`.
+- Re-rasterização só quando `any_layer_dirty` estiver ativo (`O(1)` no steady state). Limite de re-rasterizações por tick configurável (`kDefaultMaxRerastersPerFrame`).
 - Liberação em `destroy`, troca de template e `obs_module_unload`, sempre com `obs_enter_graphics()`.
+- Ponteiros `gs_technique_t*` são cacheados na compilação dos effects (zero lookup por string durante o desenho).
 
 ## Desenho
 
@@ -60,17 +62,17 @@ Fonte registrada com `OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW | OBS_SOURCE_DO_
 
 ## Máscaras
 
-Layer com `mask: "<nome>"` é desenhada assim:
+Layer com `mask: "<nome>"` é composta em **1 única passagem de GPU** (`kMaskEffectSource`), sem alvos intermediários (`gs_texrender`):
 
-1. `texrender A`: desenha a layer mascarada (com seu transform) em textura do tamanho do canvas.
-2. `texrender B`: desenha a layer de máscara (com seu transform).
-3. Compõe A × alfa(B) no alvo final com o effect `mask.effect` (`maskMode: alpha` ou `inverse`).
+1. Na CPU, calcula-se a matriz afim 2D que mapeia as coordenadas UV `[0..1]` da layer diretamente para as coordenadas UV `[0..1]` da textura da máscara (`inv(mask_uv_to_canvas) * layer_uv_to_canvas`).
+2. Se a matriz da máscara for singular (ex.: `scaleX == 0`), modo `alpha` é pulado e modo `inverse` é desenhado sem máscara.
+3. No shader, o *vertex shader* projeta `mask_uv` e o *pixel shader* (*branchless*) amostra `image` e `target` com `step()` nos limites `[0, 1]`, aplicando `maskMode` (`alpha` ou `inverse`) e opacidade diretamente sobre o quad justo da layer.
 
-Otimizações:
-- **Pool** de texrender reutilizados (sem alocar por quadro).
-- Usar bbox da união (camada + máscara) como região em vez do canvas todo quando possível.
+O `TexrenderPool` é preservado no módulo para uso futuro em máscaras compostas (grupos com múltiplos descendentes).
+
+Otimizações ativas:
+- Zero alocações e zero render targets full-canvas por quadro para máscaras de sprite único.
 - Pular layers/máscaras invisíveis ou com opacidade 0.
-- Se a máscara for estática e a layer não mudar, cachear o resultado composto (futuro).
 
 ## Ordem e hierarquia
 

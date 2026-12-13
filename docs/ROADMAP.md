@@ -1,6 +1,6 @@
 # Roadmap de Desenvolvimento - NaxGC
 
-> **Fase Atual do Projeto: `dev` (pré-`0.1.0`)** — Marcos **M0 a M6 concluídos**. Ordem pensada para validar o maior risco primeiro (fluidez a 60 fps) e só depois construir o restante em cima. A partir da versão `0.1.0` o projeto entra em **Alpha (`0.x.x`)**, seguindo depois para **Beta**, **Release Candidates (`1.0.0-rc-x`)** e a primeira versão estável **`1.0.0`**.
+> **Fase Atual do Projeto: `dev` (pré-`0.1.0`)** — Marcos **M0 a M6** e **O1 a O6 concluídos**. Ordem pensada para validar o maior risco primeiro (fluidez a 60 fps) e só depois construir o restante em cima. A partir da versão `0.1.0` o projeto entra em **Alpha (`0.x.x`)**, seguindo depois para **Beta**, **Release Candidates (`1.0.0-rc-x`)** e a primeira versão estável **`1.0.0`**.
 
 Abaixo estão listados os marcos de desenvolvimento do **NaxGC**, o ciclo de versões, o detalhamento com critérios de aceite de cada marco, o checklist para a `v0.1.0` e o backlog pós-`0.1.0`.
 
@@ -25,6 +25,19 @@ Abaixo estão listados os marcos de desenvolvimento do **NaxGC**, o ciclo de ver
 | **M7** | **Controle via obs-websocket:** registro do vendor `naxgc`, requests (`get_state`, `set`, `set_many`, `action`, `play`, `stop`, `load_template`), eventos, sincronismo com o painel e exemplos. | 🔴 |
 | **M8** | **Experiência de autoria:** hot reload (`QFileSystemWatcher`) preservando valores, overlay de debug, mensagens de erro com linha/caminho do JSON, guia de autoria completo e segundo template. | 🔴 |
 | **M9** | **Release 0.1:** empacotamento por plataforma, licença GPL v2, revisão de segurança do carregamento de templates, changelog e documentação de instalação. | 🔴 |
+
+---
+
+## ⚡ Marcos de Otimização e Estabilização (`O1–O6`)
+
+| # | Marco | Status |
+| :---: | :--- | :---: |
+| **O1** | **Hot Path Zero-Allocation (`core`):** `Snapshot` sob demanda (`snapshot_dirty_`), `Animator` com buffers reutilizáveis e handles numéricos pré-resolvidos, `const ClipDef*` em `ClipInstance`, `CommandQueue` sobre `std::vector`, fast-path de `Mat2D`, lazy `evaluate_transforms()` e worker compartilhado. | ✅ |
+| **O2** | **Otimização de GPU e Rasterização (`render`):** máscaras em shader 1-pass com matriz inversa (0 `gs_texrender`), remoção de `evaluate_transforms()` duplicado, cache de `gs_technique_t*`, probing/isolamento SVG no worker, cache DOM `lunasvg`, registro deduplicado de fontes na thread UI e busca binária em `shrink`. | ✅ |
+| **O3** | **Hardening de Threads, Memória e Runtime (`obs`/`ui`/`core`):** serialização JSON coalescida na thread UI (fora do `video_tick`), `try/catch` nos callbacks C do OBS, `std::atomic` em dimensões/flags, `weak_ptr<Engine>` na UI, fix do `InstanceSelector` off-thread, filtro de eventos no `DockEventRelay` e fixes de `loop` (`at: 0`) e `onEnd: revert`. | ✅ |
+| **O4** | **Aceleração de CI — Caches e Compiladores (GitHub Actions):** cache de `.deps/`, fix de detecção macOS + `OBS_SKIP_DEBUG_DEPS`, chave rotativa de `ccache`, `sccache` no Windows, `/GL`+`/LTCG` apenas em `Release`, `apt-get install zsh` no Ubuntu e cache de `FetchContent`. | ✅ |
+| **O5** | **Estrutura CMake e Workflows Enxutos:** bibliotecas internas (`naxgc_raster`, `naxgc_ui_widgets`) evitando compilação/`AUTOMOC` duplicados, testes host-arch no macOS, PCH condicional (desativado com `sccache`), fix do preset em `Build-Windows.ps1`, skip de build em pushes só de docs e `check-format.yaml` unificado. | ✅ |
+| **O6** | **Verificação Contínua de Desempenho:** executável `naxgc_perf_tests` no `ctest` validando 0 alocações em steady state (ocioso e `loop_vivo`) + benchmark de 10.000 ticks do `template/`. | ✅ |
 
 ---
 
@@ -128,6 +141,60 @@ Cada marco só é marcado como finalizado (✅) quando todos os seus itens e seu
 - [ ] Changelog e documentação de instalação
 
 **Aceite:** instalação limpa em máquina sem ambiente de desenvolvimento.
+
+---
+
+### ✅ O1 — Hot Path Zero-Allocation (`core`)
+- [x] `Snapshot` publicado sob demanda via `snapshot_dirty_` (e `tick_count()` atômico)
+- [x] Pré-resolução de `(layer_index, PropertyId)` por track (`prop_handle`) no carregamento
+- [x] Lookups transparentes (`std::map<..., std::less<>>`) em `Scene` e `Animator` sem alocação de `std::string`
+- [x] Buffers scratch reutilizáveis em `Animator`, `ActionScheduler` e `Engine`, com early-return ocioso
+- [x] `const ClipDef*` em `ClipInstance` e `CommandQueue` sobre `std::vector` com `drain_into()`
+- [x] Fórmula fechada com fast-path em `Mat2D`, flags `transforms_dirty_`/`any_layer_dirty_` em `Scene`, `SharedTemplateLoader` único e utilitário unificado `property_path.hpp`
+
+**Aceite:** zero alocações no heap durante 1000 quadros consecutivos de `Engine::tick()` em steady state (ocioso e `loop_vivo`).
+
+### ✅ O2 — Otimização de GPU e Rasterização (`render`)
+- [x] Composição de máscaras em shader 1-pass com matriz inversa (`0` `gs_texrender`, 1 draw call no quad justo da layer; `TexrenderPool` preservado para futuras máscaras compostas)
+- [x] Remoção do `evaluate_transforms()` duplicado em `Renderer::render()` e fast-path O(1) em `update_dirty_layers_in_graphics()`
+- [x] Cache de ponteiros `gs_technique_t*` nos efeitos de layer e máscara
+- [x] Probing de SVG (`SvgRasterizer::prepare`) no worker via `TemplatePrepareHook` e cache de `lunasvg::Document` com mutação DOM (`setAttribute`/`updateLayout`) + bitmap zero-copy
+- [x] Cache global deduplicado de fontes (`FontRegistry`) registrado na thread UI, busca binária em `TextOverflow::Shrink` e `memcpy` único em `QImage` contíguo
+- [x] Texturas estáticas sem `GS_DYNAMIC` para layers SVG imutáveis
+
+**Aceite:** `template/` rodando sem `gs_texrender` full-canvas e sem re-parse completo do SVG na thread gráfica.
+
+### ✅ O3 — Hardening de Threads, Memória e Runtime (`obs`/`ui`/`core`)
+- [x] Persistência JSON e status em `obs_data_t` movidos para `UiSyncTask` coalescida na thread UI (0 serializações JSON no `video_tick`)
+- [x] Blocos `try/catch` em todos os callbacks C de `obs_source_info` e limpeza de hooks em `naxgc_source_destroy`
+- [x] `std::atomic` para `width`, `height` e `reset_on_show` em `NaxgcSource`
+- [x] `std::weak_ptr<Engine>` e `cancel_pending` em `control_factory`/`NaxgcDock`
+- [x] Leitura de `current_instance_id()` exclusivamente na thread Qt em `InstanceSelector::on_source_added()` e filtro antecipado de eventos no `DockEventRelay`
+- [x] Correção do disparo de triggers `at: 0` no wrap-around de clips `loop: true` e captura do valor `base` real em `initial_base_value` para `onEnd: revert`
+
+**Aceite:** 0 data races/exceções atravessando borda C; novos testes unitários cobrindo `loop at=0`, `onEnd: revert` após interrupção e destruição de `Engine` antes dos widgets.
+
+### ✅ O4 — Aceleração de CI — Caches e Compiladores (GitHub Actions)
+- [x] Cache de `.deps/` no Windows e macOS + limpeza de arquivos compactados baixados após extração no CI
+- [x] Correção da detecção de `libobs` no macOS em `buildspec_common.cmake` e flag `OBS_SKIP_DEBUG_DEPS` (pulando build `Debug` no CI)
+- [x] Chaves rotativas de `ccache` (macOS/Ubuntu) + `sccache` no Windows + `/GL`/`/LTCG` restritos a `Release`
+- [x] Troca de `brew install zsh` por `apt-get install zsh` no Ubuntu + remoção de `apt-get update` duplicado + cache de `FetchContent` nos 3 OS
+
+**Aceite:** workflows atualizados sem recompilar `obs-studio` em cache quente e com cache de compilação operacional nos 3 sistemas.
+
+### ✅ O5 — Estrutura CMake e Workflows Enxutos
+- [x] Extração de `naxgc_raster` e `naxgc_ui_widgets` no `CMakeLists.txt` eliminando compilação e `AUTOMOC` duplicados
+- [x] Testes `naxgc_core_tests` e `naxgc_perf_tests` compilados para arquitetura host no macOS
+- [x] PCH condicional (`NAXGC_ENABLE_PCH`, desativado automaticamente quando `sccache` ativo no MSVC)
+- [x] Correção de preset em `Build-Windows.ps1`, `fetch-depth: 1`, `concurrency` no `push.yaml`, skip de build em commits exclusivos de docs e `check-format.yaml` unificado
+
+**Aceite:** cada `.cpp` compilado uma única vez no build completo sem warnings novos.
+
+### ✅ O6 — Verificação Contínua de Desempenho
+- [x] Binário dedicado `naxgc_perf_tests` no `ctest` com contador thread-local em `operator new` garantindo 0 alocações em steady state (ocioso e `loop_vivo`)
+- [x] Benchmark de 10.000 ticks do `template/` medido e documentado
+
+**Aceite:** `ctest` executa `naxgc_core_tests` e `naxgc_perf_tests` com 100% de sucesso.
 
 ---
 

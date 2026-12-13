@@ -7,7 +7,7 @@
 | **Gráfica do OBS** | `video_tick`, `video_render`, tudo de `gs_*` | Scene, Animator, Renderer, texturas |
 | **UI (Qt)** | dock, diálogos, `QFileSystemWatcher` | apenas a API pública do Engine (enfileirar) e widgets |
 | **WebSocket** | callbacks de requests do vendor `naxgc` | apenas a API pública do Engine (enfileirar) |
-| **Worker de carga** | ler/validar template, ler fontes, parse de SVG | apenas dados próprios; entrega resultado por troca atômica |
+| **Worker de carga** | ler/validar template, ler fontes, parse/probing de SVG (`TemplatePrepareHook`) | apenas dados próprios; entrega resultado por troca atômica (thread única compartilhada entre instâncias) |
 
 > `video_tick` e `video_render` rodam na thread gráfica. Quando a fonte é ocultada e reexibida (`show`/`hide`), a cena e as animações **não resetam por padrão**; uma opção nas propriedades da fonte no OBS permite habilitar o reset para `initialState` ao reexibir.
 
@@ -32,19 +32,21 @@ Assim o primeiro quadro da animação já mostra o texto novo. Se a re-rasteriza
 
 ## Respostas e eventos para fora
 
-- O Engine acumula **eventos** (`state_changed`, `clip_started`, `clip_finished`, `error`) em uma fila de saída durante o tick.
-- Ao fim do tick, a fila é entregue por *dispatch* assíncrono: para a UI via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`; para o WebSocket via `obs_websocket_vendor_emit_event`.
+- O Engine acumula **eventos** (`state_changed`, `clip_started`, `clip_finished`, `error`) em um buffer pré-alocado durante o tick.
+- Ao fim do tick, a fila é entregue por *dispatch* assíncrono: para a UI via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` (filtrando eventos não usados na UI antes do post); para o WebSocket via `obs_websocket_vendor_emit_event`.
+- A persistência de controles e atualização de `obs_data_t` (serialização JSON) são coalescidas e executadas na thread UI via `obs_queue_task(OBS_TASK_UI, ...)` — **zero serialização JSON no `video_tick`**.
 - Nenhum callback externo é chamado de dentro de `video_render`.
 
 ## Leitura de estado (UI/WebSocket)
 
-- `get_state` não lê a Scene viva. O Engine mantém um **snapshot imutável** (valores dos controles + clips ativos) atualizado ao fim de cada tick e publicado por `std::shared_ptr` atômico. Leitores pegam o ponteiro; sem locks longos.
+- `get_state` não lê a Scene viva. O Engine mantém um **snapshot imutável** (valores dos controles + clips ativos) publicado sob demanda (`snapshot_dirty_`) apenas quando controles, clips ativos ou geração do template mudam, e protegido por cópia rápida de `std::shared_ptr`. Leitores pegam o ponteiro; sem locks longos.
+- A contagem contínua de ticks (`tick_count()`) fica exposta em `std::atomic<uint64_t>` separado para evitar republicar `Snapshot` em quadros ociosos.
 
 ## Troca de template
 
-1. Worker lê e valida o pacote → produz `LoadedTemplate` (dados puros).
-2. Entrega via `Command::LoadTemplate{shared_ptr<LoadedTemplate>}`.
-3. No `video_tick`: Engine libera texturas antigas (`obs_enter_graphics`), cria as novas, aplica `initialState`, publica novo snapshot.
+1. Worker compartilhado (`SharedTemplateLoader`) lê/valida o pacote e executa o `TemplatePrepareHook` (`SvgRasterizer::prepare`) → produz `LoadedTemplate` + `PreparedSvgData` fora da thread gráfica.
+2. Entrega via `Command::LoadTemplate{shared_ptr<LoadedTemplate>, shared_ptr<PreparedSvgData>}`.
+3. No `video_tick`: Engine libera texturas antigas (`obs_enter_graphics`), vincula os caches pré-parseados em O(1), aplica `initialState`, publica novo snapshot e agenda na thread UI o registro de fontes não cacheadas + hotkeys + persistência.
 4. Falha em qualquer etapa mantém o template anterior.
 
 ## Hot reload

@@ -17,11 +17,19 @@
 
 ## Checklist de desempenho
 
-- Nenhum I/O, parse ou alocação grande em `video_tick`/`video_render` (ver regras no [AGENTS.md](../../AGENTS.md)).
-- Re-rasterização somente para layers sujas; texto digitado com *debounce* no painel.
+- Nenhum I/O, parse, serialização JSON ou alocação grande em `video_tick`/`video_render` (ver regras no [AGENTS.md](../../AGENTS.md)).
+- Re-rasterização somente para layers sujas (`O(1)` quando limpas); texto digitado com *debounce* no painel.
 - Texturas com bbox justo; sem texturas do tamanho do canvas para elementos pequenos.
-- Máscaras com pool de texrender; sem criar/destruir por quadro.
+- Máscaras compostas em 1 passagem de shader (0 `gs_texrender` para sprites individuais; `TexrenderPool` reservado para casos futuros compostos).
 - Layers invisíveis ou com opacidade 0 não são desenhadas.
+
+## Suite automatizada de desempenho (`naxgc_perf_tests`)
+
+O executável `naxgc_perf_tests` (rodado automaticamente via `ctest`) verifica:
+- **`zero_allocations_idle_steady_state`**: 0 alocações no heap durante 1000 ticks ociosos do `template/`.
+- **`zero_allocations_loop_vivo_steady_state`**: 0 alocações no heap durante 1000 ticks com o clip `loop_vivo` ativo.
+- **`benchmark_template_choreography_10k_ticks`**: benchmark de 10.000 ticks alternando `show` / `loop_vivo` / `hide` no `template/`.
+  - Referência medida (`RelWithDebInfo`, Windows x64): **~4,55 ms para 10.000 ticks (~0,00046 ms / 0,46 µs por tick)**.
 
 ## Reproduzindo problemas de fluidez
 

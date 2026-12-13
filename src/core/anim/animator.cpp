@@ -250,6 +250,9 @@ Result<void> Animator::apply_state(std::string_view state_name)
 	const auto res = scene_->apply_state(state_name);
 	if (res.is_ok()) {
 		scene_->evaluate_transforms();
+		if (callbacks_.on_state_applied) {
+			callbacks_.on_state_applied(state_name);
+		}
 	}
 	return res;
 }

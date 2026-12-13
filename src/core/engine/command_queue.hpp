@@ -52,6 +52,12 @@ struct CmdSetMany {
 	ChangeOrigin origin{ChangeOrigin::Ui};
 };
 
+struct CmdTake {
+	std::vector<ControlKeyValue> items;
+	std::string action_name;
+	ChangeOrigin origin{ChangeOrigin::WebSocket};
+};
+
 struct CmdApplyState {
 	std::string state_name;
 	ChangeOrigin origin{ChangeOrigin::State};
@@ -96,7 +102,7 @@ struct CmdResetControls {
 };
 
 using Command =
-	std::variant<CmdSetControl, CmdSetProperty, CmdSetMany, CmdApplyState, CmdRunAction, CmdPlay, CmdStop,
+	std::variant<CmdSetControl, CmdSetProperty, CmdSetMany, CmdTake, CmdApplyState, CmdRunAction, CmdPlay, CmdStop,
 		     CmdApplyLoadedTemplate, CmdReportTemplateError, CmdClearTemplate, CmdResetOnShow, CmdResetControls>;
 
 /**

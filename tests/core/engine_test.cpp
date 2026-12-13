@@ -354,3 +354,68 @@ TEST_CASE("Engine snapshot is published on demand and tick_count advances")
 	CHECK(s3.get() != s2.get());
 	CHECK(std::get<std::string>(s3->controls.at("linha1")) == "Updated");
 }
+
+TEST_CASE("Engine::take and reverse sync on set_property and apply_state")
+{
+	Engine engine;
+	RecordingSink sink;
+	engine.subscribe(&sink);
+
+	REQUIRE(engine.load_template(repo_template_dir()).is_ok());
+	engine.wait_for_pending_loads();
+	engine.tick(1.0f / 60.0f);
+
+	// 1. Engine::take atomically updates controls before running action on the same tick
+	sink.events.clear();
+	auto bad_take = engine.take({ControlKeyValue{"linha1", false, std::string("ShouldNotApply")}}, "missing",
+				    ChangeOrigin::WebSocket);
+	CHECK(bad_take.is_err());
+	CHECK(bad_take.error().code == "NXG-R003");
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")).empty());
+
+	REQUIRE(engine.take({ControlKeyValue{"linha1", false, std::string("First Frame")},
+			     ControlKeyValue{"linha2", false, std::string("Subtitle")}},
+			    "show", ChangeOrigin::WebSocket)
+			.is_ok());
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine.scene().get_property_effective("layers.linha1texto.text").value()) ==
+	      "First Frame");
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")) == "First Frame");
+	CHECK(!engine.snapshot()->active_clips.empty());
+
+	// 2. Direct set_property on a bound property updates control snapshot and emits StateChangedEvent with key
+	sink.events.clear();
+	REQUIRE(engine.set_property("layers.linha1texto.text", std::string("Via Path"), ChangeOrigin::WebSocket)
+			.is_ok());
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")) == "Via Path");
+	bool saw_reverse_prop = false;
+	for (const auto &ev : sink.events) {
+		if (const auto *sc = std::get_if<StateChangedEvent>(&ev)) {
+			if (sc->key == "linha1" && sc->origin == ChangeOrigin::WebSocket) {
+				CHECK(std::get<std::string>(sc->value) == "Via Path");
+				saw_reverse_prop = true;
+			}
+		}
+	}
+	CHECK(saw_reverse_prop);
+
+	// 3. apply_state updates matching dropdown control ('tema') and emits StateChangedEvent with key
+	sink.events.clear();
+	REQUIRE(engine.apply_state("tema_vermelho", ChangeOrigin::WebSocket).is_ok());
+	engine.tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine.snapshot()->controls.at("tema")) == "tema_vermelho");
+	CHECK(std::get<Color>(engine.scene().get_property_effective("layers.linha1.fill").value()) ==
+	      Color{0xb0, 0x00, 0x20, 0xff});
+	bool saw_dropdown_sync = false;
+	for (const auto &ev : sink.events) {
+		if (const auto *sc = std::get_if<StateChangedEvent>(&ev)) {
+			if (sc->key == "tema" && sc->origin == ChangeOrigin::WebSocket) {
+				CHECK(std::get<std::string>(sc->value) == "tema_vermelho");
+				saw_dropdown_sync = true;
+			}
+		}
+	}
+	CHECK(saw_dropdown_sync);
+}

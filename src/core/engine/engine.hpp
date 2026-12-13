@@ -80,6 +80,8 @@ public:
 	Result<void> set_control(std::string_view key, PropertyValue value, ChangeOrigin origin = ChangeOrigin::Ui);
 	Result<void> set_property(std::string_view path, PropertyValue value, ChangeOrigin origin = ChangeOrigin::Ui);
 	Result<void> set_many(const std::vector<ControlKeyValue> &items, ChangeOrigin origin = ChangeOrigin::Ui);
+	Result<void> take(const std::vector<ControlKeyValue> &items, std::string_view action_name,
+			  ChangeOrigin origin = ChangeOrigin::WebSocket);
 	Result<void> apply_state(std::string_view state_name, ChangeOrigin origin = ChangeOrigin::State);
 	Result<void> reset_controls(ChangeOrigin origin = ChangeOrigin::Ui);
 
@@ -121,6 +123,9 @@ private:
 	void clear_active_template_on_tick();
 	void apply_control_in_tick(std::string_view key, PropertyValue val, ChangeOrigin origin, bool evaluate_now);
 	void apply_property_in_tick(std::string_view path, PropertyValue val, ChangeOrigin origin, bool evaluate_now);
+	void sync_controls_for_property(std::string_view path, const PropertyValue &val, ChangeOrigin origin);
+	void sync_controls_for_state(std::string_view state_name, ChangeOrigin origin,
+				     std::string_view skip_control_key = {});
 	void reset_controls_in_tick(ChangeOrigin origin);
 	void emit_event(EngineEvent ev);
 	void dispatch_pending_events();
@@ -140,6 +145,7 @@ private:
 	uint64_t template_generation_{0};
 	uint64_t min_valid_request_id_{1};
 	bool snapshot_dirty_{false};
+	ChangeOrigin current_state_origin_{ChangeOrigin::Action};
 	std::vector<EngineEvent> pending_events_;
 	std::vector<EngineEvent> dispatch_events_scratch_;
 	std::vector<EventSink *> sinks_copy_scratch_;

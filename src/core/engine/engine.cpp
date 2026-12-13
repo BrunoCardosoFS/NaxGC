@@ -355,6 +355,9 @@ Engine::Engine(std::size_t queue_capacity)
 		ev.reason = stopped ? ClipFinishReason::Stopped : ClipFinishReason::End;
 		emit_event(std::move(ev));
 	};
+	callbacks.on_state_applied = [this](std::string_view state_name) {
+		sync_controls_for_state(state_name, current_state_origin_);
+	};
 	animator_.set_event_callbacks(std::move(callbacks));
 }
 
@@ -651,6 +654,39 @@ Result<void> Engine::set_many(const std::vector<ControlKeyValue> &items, ChangeO
 	return queue_.push(CmdSetMany{std::move(validated_items), origin});
 }
 
+Result<void> Engine::take(const std::vector<ControlKeyValue> &items, std::string_view action_name, ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+
+	std::vector<ControlKeyValue> validated_items;
+	validated_items.reserve(items.size());
+
+	for (const auto &item : items) {
+		if (item.is_property_path) {
+			auto res = validate_property_value(tpl->manifest, item.key_or_path, item.value);
+			if (res.is_err()) {
+				return Result<void>::err(res.error());
+			}
+			validated_items.push_back(ControlKeyValue{item.key_or_path, true, std::move(res.value())});
+		} else {
+			auto res = validate_control_value(tpl->manifest, item.key_or_path, item.value);
+			if (res.is_err()) {
+				return Result<void>::err(res.error());
+			}
+			validated_items.push_back(ControlKeyValue{item.key_or_path, false, std::move(res.value())});
+		}
+	}
+
+	if (tpl->manifest.actions.find(std::string(action_name)) == tpl->manifest.actions.end()) {
+		return Result<void>::err(Error{"NXG-R003", "action '" + std::string(action_name) + "' does not exist"});
+	}
+
+	return queue_.push(CmdTake{std::move(validated_items), std::string(action_name), origin});
+}
+
 Result<void> Engine::apply_state(std::string_view state_name, ChangeOrigin origin)
 {
 	const auto tpl = active_template();
@@ -784,13 +820,32 @@ void Engine::apply_control_in_tick(std::string_view key, PropertyValue val, Chan
 		return;
 	}
 
+	std::optional<std::string> applied_state_name;
+	if (ctrl->type == ControlType::Dropdown) {
+		if (const auto *state_str = std::get_if<std::string>(&val)) {
+			for (const auto &opt : ctrl->options) {
+				if (opt.apply.has_value() && *opt.apply == *state_str) {
+					applied_state_name = *opt.apply;
+					break;
+				}
+			}
+		}
+	}
+
 	std::string primary_path = apply_control_to_scene(scene_, *ctrl, val);
+	if (primary_path.empty() && applied_state_name.has_value()) {
+		primary_path = "state:" + *applied_state_name;
+	}
 	if (evaluate_now) {
 		scene_.evaluate_transforms();
 	}
 
 	snapshot_dirty_ = true;
-	emit_event(StateChangedEvent{std::string(key), std::move(primary_path), std::move(val), origin});
+	emit_event(StateChangedEvent{std::string(key), std::move(primary_path), val, origin});
+
+	if (applied_state_name.has_value()) {
+		sync_controls_for_state(*applied_state_name, origin, key);
+	}
 }
 
 void Engine::apply_property_in_tick(std::string_view path, PropertyValue val, ChangeOrigin origin, bool evaluate_now)
@@ -808,7 +863,109 @@ void Engine::apply_property_in_tick(std::string_view path, PropertyValue val, Ch
 	if (evaluate_now) {
 		scene_.evaluate_transforms();
 	}
-	emit_event(StateChangedEvent{"", std::string(path), std::move(coerced.value()), origin});
+	sync_controls_for_property(path, coerced.value(), origin);
+}
+
+void Engine::sync_controls_for_property(std::string_view path, const PropertyValue &val, ChangeOrigin origin)
+{
+	if (!active_template_) {
+		return;
+	}
+	const Manifest &manifest = active_template_->manifest;
+	bool matched_any = false;
+	if (manifest.panel.has_value()) {
+		for (const auto &sec : manifest.panel->sections) {
+			for (const auto &ctrl : sec.controls) {
+				if (ctrl.key.empty()) {
+					continue;
+				}
+				const bool bound = std::find(ctrl.binds.begin(), ctrl.binds.end(), path) !=
+						   ctrl.binds.end();
+				if (!bound) {
+					continue;
+				}
+				PropertyValue candidate = val;
+				if (!coerce_control_value(ctrl, manifest, candidate)) {
+					continue;
+				}
+				scene_.set_control_value(ctrl.key, candidate);
+				snapshot_dirty_ = true;
+				emit_event(
+					StateChangedEvent{ctrl.key, std::string(path), std::move(candidate), origin});
+				matched_any = true;
+			}
+		}
+	}
+	if (!matched_any) {
+		emit_event(StateChangedEvent{"", std::string(path), val, origin});
+	}
+}
+
+void Engine::sync_controls_for_state(std::string_view state_name, ChangeOrigin origin,
+				     std::string_view skip_control_key)
+{
+	if (!active_template_) {
+		return;
+	}
+	const Manifest &manifest = active_template_->manifest;
+	auto state_it = manifest.states.find(std::string(state_name));
+	if (state_it == manifest.states.end()) {
+		return;
+	}
+
+	bool dropdown_matched = false;
+	if (manifest.panel.has_value()) {
+		for (const auto &sec : manifest.panel->sections) {
+			for (const auto &ctrl : sec.controls) {
+				if (ctrl.key.empty() || ctrl.key == skip_control_key) {
+					continue;
+				}
+				if (ctrl.type == ControlType::Dropdown) {
+					bool matches_state = false;
+					for (const auto &opt : ctrl.options) {
+						if (opt.apply.has_value() && *opt.apply == state_name) {
+							matches_state = true;
+							break;
+						}
+					}
+					if (matches_state) {
+						PropertyValue sval{std::string(state_name)};
+						scene_.set_control_value(ctrl.key, sval);
+						snapshot_dirty_ = true;
+						emit_event(StateChangedEvent{ctrl.key,
+									     "state:" + std::string(state_name),
+									     std::move(sval), origin});
+						dropdown_matched = true;
+					}
+				} else if (!ctrl.binds.empty()) {
+					for (const std::string &bind : ctrl.binds) {
+						auto prop_it = std::find_if(state_it->second.entries.begin(),
+									    state_it->second.entries.end(),
+									    [&bind](const StateEntryDef &e) {
+										    return e.path == bind;
+									    });
+						if (prop_it == state_it->second.entries.end()) {
+							continue;
+						}
+						PropertyValue candidate = prop_it->value;
+						if (!coerce_control_value(ctrl, manifest, candidate)) {
+							continue;
+						}
+						scene_.set_control_value(ctrl.key, candidate);
+						snapshot_dirty_ = true;
+						emit_event(StateChangedEvent{ctrl.key, bind, std::move(candidate),
+									     origin});
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	if (!dropdown_matched && skip_control_key.empty()) {
+		emit_event(StateChangedEvent{"", "state:" + std::string(state_name),
+					     PropertyValue{std::string(state_name)}, origin});
+	}
 }
 
 void Engine::reset_controls_in_tick(ChangeOrigin origin)
@@ -941,14 +1098,30 @@ void Engine::tick(float seconds)
 					if (active_template_) {
 						scene_.evaluate_transforms();
 					}
+				} else if constexpr (std::is_same_v<T, CmdTake>) {
+					for (auto &item : c.items) {
+						if (item.is_property_path) {
+							apply_property_in_tick(item.key_or_path, std::move(item.value),
+									       c.origin, false);
+						} else {
+							apply_control_in_tick(item.key_or_path, std::move(item.value),
+									      c.origin, false);
+						}
+					}
+					if (active_template_) {
+						scene_.evaluate_transforms();
+						current_state_origin_ = ChangeOrigin::Action;
+						animator_.run_action(c.action_name);
+					}
 				} else if constexpr (std::is_same_v<T, CmdApplyState>) {
 					if (active_template_) {
+						current_state_origin_ = c.origin;
 						animator_.apply_state(c.state_name);
-						emit_event(StateChangedEvent{"", "state:" + c.state_name, c.state_name,
-									     c.origin});
+						current_state_origin_ = ChangeOrigin::Action;
 					}
 				} else if constexpr (std::is_same_v<T, CmdRunAction>) {
 					if (active_template_) {
+						current_state_origin_ = ChangeOrigin::Action;
 						animator_.run_action(c.action_name);
 					}
 				} else if constexpr (std::is_same_v<T, CmdPlay>) {
@@ -986,6 +1159,7 @@ void Engine::tick(float seconds)
 	drained_commands_.clear();
 
 	if (active_template_) {
+		current_state_origin_ = ChangeOrigin::Action;
 		animator_.tick(static_cast<double>(seconds));
 		if (scene_.transforms_dirty()) {
 			scene_.evaluate_transforms();

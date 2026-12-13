@@ -42,6 +42,7 @@ struct AnimatorEventCallbacks {
 	std::function<void(std::string_view clip_name, std::optional<std::string_view> parent_clip_name)>
 		on_clip_started;
 	std::function<void(std::string_view clip_name, bool stopped)> on_clip_finished;
+	std::function<void(std::string_view state_name)> on_state_applied;
 };
 
 class Animator {

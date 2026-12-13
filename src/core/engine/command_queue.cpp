@@ -23,7 +23,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 namespace naxgc {
 
-CommandQueue::CommandQueue(std::size_t capacity) noexcept : capacity_(std::max<std::size_t>(1, capacity)) {}
+CommandQueue::CommandQueue(std::size_t capacity) noexcept : capacity_(std::max<std::size_t>(1, capacity))
+{
+	queue_.reserve(std::min<std::size_t>(capacity_, 64));
+}
 
 Result<void> CommandQueue::push(Command cmd, bool bypass_capacity)
 {
@@ -57,12 +60,23 @@ Result<void> CommandQueue::push(Command cmd, bool bypass_capacity)
 	return Result<void>::ok();
 }
 
-std::deque<Command> CommandQueue::drain()
+std::vector<Command> CommandQueue::drain()
 {
-	std::deque<Command> drained;
+	std::vector<Command> drained;
 	std::lock_guard<std::mutex> lock(mutex_);
-	drained.swap(queue_);
+	if (!queue_.empty()) {
+		drained.swap(queue_);
+	}
 	return drained;
+}
+
+void CommandQueue::drain_into(std::vector<Command> &out)
+{
+	out.clear();
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!queue_.empty()) {
+		out.swap(queue_);
+	}
 }
 
 std::size_t CommandQueue::size() const

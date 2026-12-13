@@ -27,23 +27,26 @@ void ActionScheduler::schedule(const ActionStepDef &step)
 	pending_steps_.push_back(DelayedActionStep{step, step.delay});
 }
 
-std::vector<ReadyActionStep> ActionScheduler::advance(double dt)
+void ActionScheduler::advance(double dt, std::vector<ReadyActionStep> &out_ready)
 {
-	std::vector<ReadyActionStep> ready;
-	std::vector<DelayedActionStep> remaining;
-	remaining.reserve(pending_steps_.size());
-
-	for (auto &ds : pending_steps_) {
-		ds.remaining_time -= dt;
-		if (ds.remaining_time <= 0.0) {
-			ready.push_back(ReadyActionStep{ds.step, -ds.remaining_time});
-		} else {
-			remaining.push_back(ds);
-		}
+	out_ready.clear();
+	if (pending_steps_.empty()) {
+		return;
 	}
 
-	pending_steps_ = std::move(remaining);
-	return ready;
+	std::size_t write_idx = 0;
+	for (std::size_t i = 0; i < pending_steps_.size(); ++i) {
+		pending_steps_[i].remaining_time -= dt;
+		if (pending_steps_[i].remaining_time <= 0.0) {
+			out_ready.push_back(ReadyActionStep{pending_steps_[i].step, -pending_steps_[i].remaining_time});
+		} else {
+			if (write_idx != i) {
+				pending_steps_[write_idx] = std::move(pending_steps_[i]);
+			}
+			++write_idx;
+		}
+	}
+	pending_steps_.resize(write_idx);
 }
 
 } // namespace naxgc

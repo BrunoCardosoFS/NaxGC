@@ -18,18 +18,41 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
-#include <string>
+#include <string_view>
 
 #include "core/manifest/manifest_types.hpp"
 #include "core/scene/scene.hpp"
+#include "core/util/property_path.hpp"
 
 namespace naxgc {
 
+constexpr uint32_t kInvalidPropHandle = 0xFFFFFFFFu;
+
+constexpr uint32_t make_prop_handle(std::size_t layer_index, PropertyId prop_id) noexcept
+{
+	return (static_cast<uint32_t>(layer_index) << 8) | static_cast<uint32_t>(prop_id);
+}
+
+constexpr std::size_t prop_handle_layer(uint32_t handle) noexcept
+{
+	return static_cast<std::size_t>(handle >> 8);
+}
+
+constexpr PropertyId prop_handle_id(uint32_t handle) noexcept
+{
+	return static_cast<PropertyId>(handle & 0xFFu);
+}
+
 struct ActiveTrackState {
 	std::size_t track_index{0};
-	std::string layer;
-	std::string prop;
+	std::size_t layer_index{kInvalidLayerIndex};
+	PropertyId prop_id{PropertyId::Invalid};
+	uint32_t prop_handle{kInvalidPropHandle};
+	std::string_view layer;
+	std::string_view prop;
 	BlendMode blend{BlendMode::Override};
 	double start{0.0};
 	double duration{0.0};
@@ -41,7 +64,7 @@ struct ActiveTrackState {
 	bool is_active{false};
 	bool is_completed{false};
 
-	static ActiveTrackState init(std::size_t index, const TrackDef &def) noexcept;
+	static ActiveTrackState init(std::size_t index, const TrackDef &def, const Scene &scene) noexcept;
 
 	/**
 	 * Evaluates the track at local_time within the clip.

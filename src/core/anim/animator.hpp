@@ -20,18 +20,18 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "core/anim/action_scheduler.hpp"
 #include "core/anim/clip_instance.hpp"
 #include "core/manifest/manifest_types.hpp"
 #include "core/scene/scene.hpp"
+#include "core/util/property_path.hpp"
 #include "core/util/result.hpp"
 
 namespace naxgc {
@@ -46,7 +46,7 @@ struct AnimatorEventCallbacks {
 
 class Animator {
 public:
-	Animator() = default;
+	Animator();
 
 	void set_event_callbacks(AnimatorEventCallbacks callbacks) { callbacks_ = std::move(callbacks); }
 
@@ -108,6 +108,13 @@ public:
 	std::optional<double> max_dt() const noexcept { return max_dt_; }
 
 private:
+	struct EvaluatedProp {
+		uint32_t handle{0};
+		std::size_t layer_index{kInvalidLayerIndex};
+		PropertyId prop_id{PropertyId::Invalid};
+		PropertyValue value{};
+	};
+
 	const Manifest *manifest_{nullptr};
 	Scene *scene_{nullptr};
 	ActionScheduler action_scheduler_;
@@ -116,17 +123,29 @@ private:
 	uint64_t next_instance_id_{0};
 	std::vector<std::unique_ptr<ClipInstance>> active_instances_;
 
-	// Set of property paths ("layer:prop") that had animated overrides in the previous tick
-	std::unordered_set<std::string> previously_animated_props_;
+	std::map<std::string_view, const ClipDef *, std::less<>> clip_lookup_;
+	std::map<std::string_view, const std::vector<ActionStepDef> *, std::less<>> action_lookup_;
+
+	// Reusable scratch buffers to keep steady-state tick() allocation-free
+	std::vector<uint32_t> prev_animated_handles_;
+	std::vector<uint32_t> curr_animated_handles_;
+	std::vector<ReadyActionStep> ready_steps_scratch_;
+	std::vector<TriggerSpawnRequest> spawns_scratch_;
+	std::vector<TriggerSpawnRequest> next_spawns_scratch_;
+	std::vector<EvaluatedProp> evaluated_props_scratch_;
+	std::vector<uint64_t> finished_ids_scratch_;
+	std::vector<uint64_t> stop_ids_scratch_;
+
 	AnimatorEventCallbacks callbacks_{};
 
 	std::optional<std::string_view> find_clip_name_by_id(uint64_t instance_id) const noexcept;
+	const ClipDef *find_clip_def(std::string_view clip_name) const noexcept;
 
 	void execute_action_step(const ActionStepDef &step, double residual_time);
 	void stop_instance_recursive(uint64_t instance_id);
 	bool are_linked_children_finished(const ClipInstance &inst,
-					  const std::unordered_set<uint64_t> &finishing_ids) const;
-	void spawn_trigger_children(std::vector<TriggerSpawnRequest> requests, std::size_t depth);
+					  const std::vector<uint64_t> &finishing_ids) const noexcept;
+	void spawn_trigger_children(std::vector<TriggerSpawnRequest> &requests, std::size_t depth);
 };
 
 } // namespace naxgc

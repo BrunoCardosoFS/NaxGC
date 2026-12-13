@@ -20,7 +20,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -72,6 +72,7 @@ struct CmdStop {
 
 struct CmdApplyLoadedTemplate {
 	std::shared_ptr<const LoadedTemplate> tpl;
+	std::shared_ptr<void> prepared_assets;
 	std::filesystem::path directory;
 	std::vector<Diagnostic> warnings;
 	PersistedControlsByTemplate persisted_by_template;
@@ -108,7 +109,8 @@ public:
 	explicit CommandQueue(std::size_t capacity = kDefaultCommandQueueCapacity) noexcept;
 
 	Result<void> push(Command cmd, bool bypass_capacity = false);
-	std::deque<Command> drain();
+	std::vector<Command> drain();
+	void drain_into(std::vector<Command> &out);
 
 	std::size_t size() const;
 	std::size_t capacity() const noexcept { return capacity_; }
@@ -116,7 +118,7 @@ public:
 private:
 	std::size_t capacity_{kDefaultCommandQueueCapacity};
 	mutable std::mutex mutex_;
-	std::deque<Command> queue_;
+	std::vector<Command> queue_;
 };
 
 } // namespace naxgc

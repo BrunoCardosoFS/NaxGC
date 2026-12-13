@@ -26,6 +26,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <unordered_set>
 
 #include "core/manifest/manifest_parser.hpp"
+#include "core/util/property_path.hpp"
 #include "core/util/safe_path.hpp"
 
 namespace naxgc {
@@ -134,22 +135,6 @@ bool coerce_property_value(PropertyValue &val, PropertyValueKind expected)
 		return false;
 	}
 	return get_property_value_kind(val) == expected;
-}
-
-bool split_layer_property_path(std::string_view path, std::string_view &out_layer, std::string_view &out_prop) noexcept
-{
-	constexpr std::string_view kPrefix = "layers.";
-	if (path.rfind(kPrefix, 0) != 0) {
-		return false;
-	}
-	const std::string_view rest = path.substr(kPrefix.size());
-	const std::size_t dot = rest.find('.');
-	if (dot == std::string_view::npos || dot == 0 || dot + 1 >= rest.size()) {
-		return false;
-	}
-	out_layer = rest.substr(0, dot);
-	out_prop = rest.substr(dot + 1);
-	return out_prop.find('.') == std::string_view::npos;
 }
 
 bool is_control_type_compatible_with_property(ControlType ctrl_type, PropertyValueKind prop_kind) noexcept
@@ -562,7 +547,7 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 		for (auto &entry : state_def.entries) {
 			std::string_view layer_name;
 			std::string_view prop_name;
-			if (!split_layer_property_path(entry.path, layer_name, prop_name)) {
+			if (!split_layer_prop_path(entry.path, layer_name, prop_name)) {
 				add_error(diagnostics, "NXG-E030", entry.json_path,
 					  "invalid state property path '" + entry.path + "'");
 				continue;
@@ -616,7 +601,7 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 				for (const std::string &bind_str : ctrl.binds) {
 					std::string_view layer_name;
 					std::string_view prop_name;
-					if (!split_layer_property_path(bind_str, layer_name, prop_name)) {
+					if (!split_layer_prop_path(bind_str, layer_name, prop_name)) {
 						add_error(diagnostics, "NXG-E030", ctrl.json_path + ".bind",
 							  "invalid bind path '" + bind_str +
 								  "' (expected 'layers.<layer>.<prop>')");

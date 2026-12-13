@@ -19,27 +19,28 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "core/anim/clip_instance.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace naxgc {
 
-ClipInstance::ClipInstance(uint64_t id, const ClipDef &def, double start_time, double speed, TriggerMode mode,
-			   std::optional<uint64_t> parent_id)
+ClipInstance::ClipInstance(uint64_t id, const ClipDef &def, const Scene &scene, double start_time, double speed,
+			   TriggerMode mode, std::optional<uint64_t> parent_id)
 	: id_(id),
-	  clip_def_(def),
+	  clip_def_(&def),
 	  local_time_(start_time),
 	  speed_(speed),
 	  mode_(mode),
 	  parent_id_(parent_id)
 {
-	track_states_.reserve(clip_def_.tracks.size());
-	for (std::size_t i = 0; i < clip_def_.tracks.size(); ++i) {
-		track_states_.push_back(ActiveTrackState::init(i, clip_def_.tracks[i]));
+	track_states_.reserve(clip_def_->tracks.size());
+	for (std::size_t i = 0; i < clip_def_->tracks.size(); ++i) {
+		track_states_.push_back(ActiveTrackState::init(i, clip_def_->tracks[i], scene));
 	}
 
-	fired_triggers_.assign(clip_def_.triggers.size(), false);
+	fired_triggers_.assign(clip_def_->triggers.size(), 0);
 
-	if (clip_def_.duration.has_value()) {
-		own_duration_ = *clip_def_.duration;
+	if (clip_def_->duration.has_value()) {
+		own_duration_ = *clip_def_->duration;
 	} else {
 		double max_dur = 0.0;
 		for (const auto &ts : track_states_) {
@@ -48,7 +49,7 @@ ClipInstance::ClipInstance(uint64_t id, const ClipDef &def, double start_time, d
 		own_duration_ = max_dur;
 	}
 
-	if (!clip_def_.loop && local_time_ >= own_duration_) {
+	if (!clip_def_->loop && local_time_ >= own_duration_) {
 		own_tracks_completed_ = true;
 	}
 }
@@ -61,16 +62,14 @@ void ClipInstance::remove_child(uint64_t child_id)
 	}
 }
 
-std::vector<TriggerSpawnRequest> ClipInstance::check_triggers(double t_old, double t_new)
+void ClipInstance::check_triggers(double t_old, double t_new, std::vector<TriggerSpawnRequest> &out_spawns)
 {
-	std::vector<TriggerSpawnRequest> spawns;
-
-	for (std::size_t i = 0; i < clip_def_.triggers.size(); ++i) {
-		if (fired_triggers_[i]) {
+	for (std::size_t i = 0; i < clip_def_->triggers.size(); ++i) {
+		if (fired_triggers_[i] != 0) {
 			continue;
 		}
 
-		const auto &trig = clip_def_.triggers[i];
+		const auto &trig = clip_def_->triggers[i];
 		double t_fire = 0.0;
 
 		switch (trig.event_kind) {
@@ -78,8 +77,8 @@ std::vector<TriggerSpawnRequest> ClipInstance::check_triggers(double t_old, doub
 			t_fire = trig.at + trig.delay;
 			break;
 		case TriggerEventKind::OnMarker: {
-			auto m_it = clip_def_.markers.find(trig.marker_name);
-			if (m_it != clip_def_.markers.end()) {
+			auto m_it = clip_def_->markers.find(trig.marker_name);
+			if (m_it != clip_def_->markers.end()) {
 				t_fire = m_it->second + trig.delay;
 			} else {
 				t_fire = trig.delay;
@@ -94,11 +93,11 @@ std::vector<TriggerSpawnRequest> ClipInstance::check_triggers(double t_old, doub
 		const bool fires = (t_old < 0.0) ? (t_fire <= t_new) : (t_fire > t_old && t_fire <= t_new);
 
 		if (fires) {
-			fired_triggers_[i] = true;
+			fired_triggers_[i] = 1;
 			const double dt_residual = std::max(0.0, t_new - t_fire);
 			const double child_speed = trig.inherit_speed ? speed_ : trig.speed;
 
-			spawns.push_back(TriggerSpawnRequest{
+			out_spawns.push_back(TriggerSpawnRequest{
 				trig.play,
 				dt_residual,
 				child_speed,
@@ -107,47 +106,44 @@ std::vector<TriggerSpawnRequest> ClipInstance::check_triggers(double t_old, doub
 			});
 		}
 	}
-
-	return spawns;
 }
 
-std::vector<TriggerSpawnRequest> ClipInstance::check_initial_triggers()
+void ClipInstance::check_initial_triggers(std::vector<TriggerSpawnRequest> &out_spawns)
 {
-	return check_triggers(-1.0, local_time_);
+	check_triggers(-1.0, local_time_, out_spawns);
 }
 
-std::vector<TriggerSpawnRequest> ClipInstance::advance(double dt)
+void ClipInstance::advance(double dt, std::vector<TriggerSpawnRequest> &out_spawns)
 {
 	if (is_stopped_) {
-		return {};
+		return;
 	}
 
 	const double t_old = local_time_;
 	local_time_ += dt * speed_;
 	const double t_new = local_time_;
 
-	std::vector<TriggerSpawnRequest> spawns = check_triggers(t_old, t_new);
+	check_triggers(t_old, t_new, out_spawns);
 
-	if (clip_def_.loop && clip_def_.duration.has_value() && *clip_def_.duration > 0.0) {
-		const double dur = *clip_def_.duration;
+	if (clip_def_->loop && clip_def_->duration.has_value() && *clip_def_->duration > 0.0) {
+		const double dur = *clip_def_->duration;
 		if (local_time_ >= dur) {
 			local_time_ = std::fmod(local_time_, dur);
-			// Reset triggers so they can fire in future loops
-			fired_triggers_.assign(clip_def_.triggers.size(), false);
+			// Reset triggers so they can fire in future loops (including at == 0)
+			std::fill(fired_triggers_.begin(), fired_triggers_.end(), 0);
+			check_triggers(-1.0, local_time_, out_spawns);
 		}
 	} else {
 		if (local_time_ >= own_duration_) {
 			own_tracks_completed_ = true;
 		}
 	}
-
-	return spawns;
 }
 
 void ClipInstance::evaluate_tracks(const Scene &scene)
 {
 	for (std::size_t i = 0; i < track_states_.size(); ++i) {
-		track_states_[i].evaluate(clip_def_.tracks[i], local_time_, scene);
+		track_states_[i].evaluate(clip_def_->tracks[i], local_time_, scene);
 	}
 }
 

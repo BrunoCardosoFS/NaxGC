@@ -22,28 +22,13 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <nlohmann/json.hpp>
 
 #include "core/util/color.hpp"
+#include "core/util/property_path.hpp"
 
 namespace naxgc {
 
 namespace {
 
 using json = nlohmann::json;
-
-bool split_bind_path(std::string_view path, std::string_view &out_layer, std::string_view &out_prop) noexcept
-{
-	constexpr std::string_view kPrefix = "layers.";
-	if (path.rfind(kPrefix, 0) != 0) {
-		return false;
-	}
-	const std::string_view rest = path.substr(kPrefix.size());
-	const std::size_t dot = rest.find('.');
-	if (dot == std::string_view::npos || dot == 0 || dot + 1 >= rest.size()) {
-		return false;
-	}
-	out_layer = rest.substr(0, dot);
-	out_prop = rest.substr(dot + 1);
-	return out_prop.find('.') == std::string_view::npos;
-}
 
 bool coerce_for_kind(PropertyValue &val, PropertyValueKind kind)
 {
@@ -97,7 +82,7 @@ std::optional<PropertyValueKind> get_control_bound_kind(const ControlDef &ctrl, 
 	}
 	std::string_view layer_name;
 	std::string_view prop_name;
-	if (!split_bind_path(ctrl.binds.front(), layer_name, prop_name)) {
+	if (!split_layer_prop_path(ctrl.binds.front(), layer_name, prop_name)) {
 		return std::nullopt;
 	}
 	auto l_it = manifest.layers.find(std::string(layer_name));
@@ -173,7 +158,8 @@ std::string serialize_persisted_controls_json(const PersistedControlsByTemplate 
 			continue;
 		}
 		json tpl_obj = json::object();
-		for (const auto &[key, val] : controls) {
+		for (const auto &entry : controls) {
+			const std::string &key = entry.first;
 			if (key.empty()) {
 				continue;
 			}
@@ -190,7 +176,7 @@ std::string serialize_persisted_controls_json(const PersistedControlsByTemplate 
 						tpl_obj[key] = v;
 					}
 				},
-				val);
+				entry.second);
 		}
 		root[tpl_id] = std::move(tpl_obj);
 	}

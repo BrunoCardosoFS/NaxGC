@@ -26,12 +26,17 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 namespace naxgc {
 
-ActiveTrackState ActiveTrackState::init(std::size_t index, const TrackDef &def) noexcept
+ActiveTrackState ActiveTrackState::init(std::size_t index, const TrackDef &def, const Scene &scene) noexcept
 {
 	ActiveTrackState state;
 	state.track_index = index;
 	state.layer = def.layer;
 	state.prop = def.prop;
+	state.layer_index = scene.find_layer_index(def.layer).value_or(kInvalidLayerIndex);
+	state.prop_id = parse_property_id(def.prop);
+	if (state.layer_index != kInvalidLayerIndex && state.prop_id != PropertyId::Invalid) {
+		state.prop_handle = make_prop_handle(state.layer_index, state.prop_id);
+	}
 	state.blend = def.blend;
 	state.start = def.start;
 
@@ -59,21 +64,15 @@ std::optional<PropertyValue> ActiveTrackState::evaluate(const TrackDef &def, dou
 	if (!captured_from.has_value()) {
 		if (def.from.has_value()) {
 			captured_from = *def.from;
+		} else if (layer_index != kInvalidLayerIndex && prop_id != PropertyId::Invalid) {
+			captured_from = scene.get_layer_property_effective_fast(layer_index, prop_id);
 		} else {
-			const auto eff_res = scene.get_layer_property_effective(def.layer, def.prop);
-			if (eff_res.is_ok()) {
-				captured_from = eff_res.value();
-			} else {
-				captured_from = 0.0;
-			}
+			captured_from = 0.0;
 		}
 	}
 
-	if (!initial_base_value.has_value()) {
-		const auto eff_res = scene.get_layer_property_effective(def.layer, def.prop);
-		if (eff_res.is_ok()) {
-			initial_base_value = eff_res.value();
-		}
+	if (!initial_base_value.has_value() && layer_index != kInvalidLayerIndex && prop_id != PropertyId::Invalid) {
+		initial_base_value = scene.get_layer_property_base_fast(layer_index, prop_id);
 	}
 
 	PropertyValue result_val;

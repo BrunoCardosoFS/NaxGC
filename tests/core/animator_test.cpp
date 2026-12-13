@@ -301,4 +301,112 @@ TEST_SUITE("core::anim::animator")
 		CHECK(std::get<double>(scene.get_layer_property_effective("box", "x").value()) ==
 		      doctest::Approx(42.0));
 	}
+
+	TEST_CASE("Looping clip re-fires at=0 trigger on wrap-around")
+	{
+		LoadedTemplate tpl = create_test_template();
+		Manifest &m = tpl.manifest;
+
+		ClipDef pulse;
+		pulse.name = "pulse";
+		TrackDef pt;
+		pt.layer = "box";
+		pt.prop = "opacity";
+		pt.from = 1.0;
+		pt.to = 0.2;
+		pt.dur = 0.2;
+		pulse.tracks.push_back(pt);
+		pulse.on_end = OnEndPolicy::Revert;
+		m.animations.emplace(pulse.name, pulse);
+
+		ClipDef looper;
+		looper.name = "looper";
+		looper.loop = true;
+		looper.duration = 0.5;
+		TriggerDef trig;
+		trig.play = "pulse";
+		trig.event_kind = TriggerEventKind::AtTime;
+		trig.at = 0.0;
+		trig.mode = TriggerMode::Detached;
+		looper.triggers.push_back(trig);
+		m.animations.emplace(looper.name, looper);
+
+		Scene scene = Scene::from_template(tpl);
+		Animator animator;
+		animator.set_max_dt(std::nullopt);
+
+		int pulse_starts = 0;
+		AnimatorEventCallbacks cbs;
+		cbs.on_clip_started = [&](std::string_view name, std::optional<std::string_view>) {
+			if (name == "pulse") {
+				++pulse_starts;
+			}
+		};
+		animator.set_event_callbacks(std::move(cbs));
+		animator.set_target(&m, &scene, false);
+
+		REQUIRE(animator.play("looper").is_ok());
+		CHECK(pulse_starts == 1);
+
+		// Advance through 2 full loop iterations (1.1s total)
+		animator.tick(0.3);
+		CHECK(pulse_starts == 1);
+		animator.tick(0.25); // crosses t=0.5 wrap-around -> t=0.05
+		CHECK(pulse_starts == 2);
+		animator.tick(0.5); // crosses t=1.0 wrap-around -> t=0.05
+		CHECK(pulse_starts == 3);
+	}
+
+	TEST_CASE("Interrupting clip with onEnd revert restores true base value")
+	{
+		LoadedTemplate tpl = create_test_template();
+		Manifest &m = tpl.manifest;
+
+		ClipDef clip_a;
+		clip_a.name = "clip_a";
+		TrackDef ta;
+		ta.layer = "box";
+		ta.prop = "x";
+		ta.from = 0.0;
+		ta.to = 200.0;
+		ta.dur = 1.0;
+		clip_a.tracks.push_back(ta);
+		clip_a.retrigger = RetriggerPolicy::Restart;
+		m.animations.emplace(clip_a.name, clip_a);
+
+		ClipDef clip_b;
+		clip_b.name = "clip_b";
+		TrackDef tb;
+		tb.layer = "box";
+		tb.prop = "x";
+		tb.to = 400.0; // from omitted -> captures mid-flight effective value (100.0)
+		tb.dur = 0.4;
+		clip_b.tracks.push_back(tb);
+		clip_b.on_end = OnEndPolicy::Revert;
+		m.animations.emplace(clip_b.name, clip_b);
+
+		Scene scene = Scene::from_template(tpl);
+		// Set true base value = 10.0
+		REQUIRE(scene.set_layer_property_base("box", "x", 10.0).is_ok());
+
+		Animator animator;
+		animator.set_max_dt(std::nullopt);
+		animator.set_target(&m, &scene, false);
+
+		REQUIRE(animator.play("clip_a").is_ok());
+		animator.tick(0.5); // clip_a effective x = 100.0, true base = 10.0
+		CHECK(std::get<double>(scene.get_layer_property_effective("box", "x").value()) ==
+		      doctest::Approx(100.0));
+
+		// Stop clip_a and start clip_b on same tick
+		REQUIRE(animator.stop("clip_a").is_ok());
+		REQUIRE(animator.play("clip_b").is_ok());
+		animator.tick(0.0); // clip_b captures effective=100.0 as from, true base=10.0 as initial_base_value
+		animator.tick(0.5); // clip_b finishes and reverts -> must restore 10.0, not 100.0
+
+		const SceneLayer *box = scene.find_layer("box");
+		REQUIRE(box != nullptr);
+		CHECK(box->props.x.base == doctest::Approx(10.0));
+		CHECK(!box->props.x.animated.has_value());
+	}
 }

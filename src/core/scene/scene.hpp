@@ -20,6 +20,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <array>
 #include <cstddef>
+#include <functional>
+#include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -30,6 +33,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "core/manifest/manifest_validator.hpp"
 #include "core/util/color.hpp"
 #include "core/util/mat2d.hpp"
+#include "core/util/property_path.hpp"
 #include "core/util/result.hpp"
 
 namespace naxgc {
@@ -37,6 +41,7 @@ namespace naxgc {
 constexpr double kMinAutoRasterScale = 1.0;
 constexpr double kMaxRasterScale = 4.0;
 constexpr double kMinManualRasterScale = 0.1;
+constexpr std::size_t kInvalidLayerIndex = std::numeric_limits<std::size_t>::max();
 
 template<typename T> struct AnimatableProperty {
 	T base{};
@@ -49,16 +54,32 @@ template<typename T> struct AnimatableProperty {
 
 	bool set_base(T val)
 	{
-		const T prev = effective();
+		if (animated.has_value()) {
+			base = std::move(val);
+			return false;
+		}
+		if (base == val) {
+			return false;
+		}
 		base = std::move(val);
-		return !(effective() == prev);
+		return true;
 	}
 
 	bool set_animated(T val)
 	{
-		const T prev = effective();
+		if (animated.has_value()) {
+			if (*animated == val) {
+				return false;
+			}
+			*animated = std::move(val);
+			return true;
+		}
+		if (base == val) {
+			animated = std::move(val);
+			return false;
+		}
 		animated = std::move(val);
-		return !(effective() == prev);
+		return true;
 	}
 
 	bool clear_animated()
@@ -66,9 +87,9 @@ template<typename T> struct AnimatableProperty {
 		if (!animated.has_value()) {
 			return false;
 		}
-		const T prev = effective();
+		const bool changed = !(*animated == base);
 		animated.reset();
-		return !(effective() == prev);
+		return changed;
 	}
 };
 
@@ -164,9 +185,31 @@ public:
 
 	/**
 	 * Updates the rest-pose bounding box of a layer (e.g. refined by lunasvg for groups/paths)
-	 * and recomputes world transforms.
+	 * and optionally recomputes world transforms.
 	 */
-	void set_layer_rest_bbox(std::size_t layer_index, const Rect2D &bbox);
+	void set_layer_rest_bbox(std::size_t layer_index, const Rect2D &bbox, bool evaluate_now = true);
+
+	/**
+	 * Fast indexed property accessors used by the animation hot path (no string lookups/allocations).
+	 */
+	bool set_layer_property_animated_fast(std::size_t layer_index, PropertyId prop_id, const PropertyValue &value);
+	bool set_layer_property_base_fast(std::size_t layer_index, PropertyId prop_id, const PropertyValue &value);
+	bool clear_layer_property_animated_fast(std::size_t layer_index, PropertyId prop_id) noexcept;
+	PropertyValue get_layer_property_effective_fast(std::size_t layer_index, PropertyId prop_id) const;
+	PropertyValue get_layer_property_base_fast(std::size_t layer_index, PropertyId prop_id) const;
+
+	/**
+	 * Reads the current base value of a layer property.
+	 */
+	Result<PropertyValue> get_layer_property_base(std::string_view layer_name, std::string_view prop_name) const;
+
+	bool transforms_dirty() const noexcept { return transforms_dirty_; }
+	void mark_transforms_dirty() noexcept { transforms_dirty_ = true; }
+
+	bool any_layer_dirty() const noexcept { return any_layer_dirty_; }
+	void clear_any_layer_dirty() noexcept { any_layer_dirty_ = false; }
+	void mark_all_layers_dirty() noexcept;
+	void mark_text_layers_dirty() noexcept;
 
 	/**
 	 * Sets the base value of a layer property by layer name and property name.
@@ -228,9 +271,11 @@ public:
 private:
 	CanvasDef canvas_{};
 	std::vector<SceneLayer> layers_;
-	std::unordered_map<std::string, std::size_t> name_to_index_;
-	std::unordered_map<std::string, StateDef> states_;
+	std::map<std::string, std::size_t, std::less<>> name_to_index_;
+	std::map<std::string, StateDef, std::less<>> states_;
 	std::unordered_map<std::string, PropertyValue> control_values_;
+	bool transforms_dirty_{true};
+	bool any_layer_dirty_{true};
 };
 
 } // namespace naxgc

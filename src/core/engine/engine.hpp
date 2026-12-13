@@ -28,7 +28,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <mutex>
 #include <optional>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "core/anim/animator.hpp"
@@ -40,14 +39,18 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 namespace naxgc {
 
+class SharedTemplateLoader;
+
 /**
  * Single public API surface for UI, WebSocket, hotkeys, and hot reload.
  * All external mutations enqueue Commands that execute deterministically at the start of `tick()`,
- * on the graphics thread. State reads use immutable Snapshots published after each tick.
+ * on the graphics thread. State reads use immutable Snapshots published on change.
  */
-class Engine {
+class Engine : public std::enable_shared_from_this<Engine> {
 public:
-	using TemplateAppliedHook = std::function<void(std::shared_ptr<const LoadedTemplate>, Scene &)>;
+	using TemplatePrepareHook = std::function<std::shared_ptr<void>(const LoadedTemplate &)>;
+	using TemplateAppliedHook =
+		std::function<void(std::shared_ptr<const LoadedTemplate>, std::shared_ptr<void>, Scene &)>;
 
 	explicit Engine(std::size_t queue_capacity = kDefaultCommandQueueCapacity);
 	~Engine();
@@ -92,13 +95,18 @@ public:
 	void unsubscribe(EventSink *sink);
 
 	// --- Graphics-thread loop (obs/ & test drivers only) ---
+	void set_template_prepare_hook(TemplatePrepareHook hook);
 	void set_template_applied_hook(TemplateAppliedHook hook);
 	void tick(float seconds);
+
+	uint64_t tick_count() const noexcept { return tick_count_.load(std::memory_order_relaxed); }
 
 	Scene &scene() noexcept { return scene_; }
 	const Scene &scene() const noexcept { return scene_; }
 
 private:
+	friend class SharedTemplateLoader;
+
 	struct LoadRequest {
 		uint64_t request_id{0};
 		std::filesystem::path dir;
@@ -106,7 +114,8 @@ private:
 		bool preserve_current_controls{false};
 	};
 
-	void worker_loop();
+	void process_load_request(LoadRequest req);
+	void mark_load_finished(uint64_t req_id);
 	void publish_snapshot_unlocked();
 	void apply_loaded_template(CmdApplyLoadedTemplate &cmd);
 	void clear_active_template_on_tick();
@@ -130,7 +139,13 @@ private:
 	uint64_t tick_index_{0};
 	uint64_t template_generation_{0};
 	uint64_t min_valid_request_id_{1};
+	bool snapshot_dirty_{false};
 	std::vector<EngineEvent> pending_events_;
+	std::vector<EngineEvent> dispatch_events_scratch_;
+	std::vector<EventSink *> sinks_copy_scratch_;
+	std::vector<Command> drained_commands_;
+
+	std::atomic<uint64_t> tick_count_{0};
 
 	// Thread-safe queue
 	CommandQueue queue_;
@@ -141,19 +156,22 @@ private:
 	std::shared_ptr<const Snapshot> published_snapshot_;
 	std::filesystem::path last_requested_directory_;
 
+	// Optional off-thread asset preparation hook (invoked on shared worker)
+	mutable std::mutex prepare_hook_mutex_;
+	TemplatePrepareHook template_prepare_hook_;
+
 	// Event subscribers
 	mutable std::mutex sinks_mutex_;
 	std::vector<EventSink *> sinks_;
 
-	// Background worker for template loading
-	mutable std::mutex worker_mutex_;
-	std::condition_variable worker_cv_;
+	// Per-instance load tracking backed by shared worker thread
+	std::shared_ptr<SharedTemplateLoader> shared_loader_;
+	mutable std::mutex load_mutex_;
 	std::condition_variable idle_cv_;
 	std::optional<LoadRequest> pending_request_;
 	std::atomic<uint64_t> next_request_id_{0};
-	bool worker_busy_{false};
-	bool stop_worker_{false};
-	std::thread worker_thread_;
+	uint64_t active_worker_request_id_{0};
+	bool cancelled_{false};
 };
 
 } // namespace naxgc

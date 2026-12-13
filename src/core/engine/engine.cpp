@@ -20,31 +20,18 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <exception>
+#include <thread>
 #include <utility>
 
 #include "core/engine/control_persistence.hpp"
 #include "core/util/color.hpp"
+#include "core/util/property_path.hpp"
 
 namespace naxgc {
 
 namespace {
-
-bool split_layer_prop_path(std::string_view path, std::string_view &out_layer, std::string_view &out_prop) noexcept
-{
-	constexpr std::string_view kPrefix = "layers.";
-	if (path.rfind(kPrefix, 0) != 0) {
-		return false;
-	}
-	const std::string_view rest = path.substr(kPrefix.size());
-	const std::size_t dot = rest.find('.');
-	if (dot == std::string_view::npos || dot == 0 || dot + 1 >= rest.size()) {
-		return false;
-	}
-	out_layer = rest.substr(0, dot);
-	out_prop = rest.substr(dot + 1);
-	return out_prop.find('.') == std::string_view::npos;
-}
 
 Result<PropertyValue> coerce_property_for_manifest(const Manifest &manifest, std::string_view path, PropertyValue value)
 {
@@ -239,12 +226,121 @@ std::optional<PropertyValue> resolve_control_default_value(const ControlDef &ctr
 
 } // namespace
 
+class SharedTemplateLoader {
+public:
+	static std::shared_ptr<SharedTemplateLoader> acquire()
+	{
+		std::lock_guard<std::mutex> lock(g_instance_mutex_);
+		auto inst = g_instance_.lock();
+		if (!inst) {
+			inst = std::make_shared<SharedTemplateLoader>();
+			g_instance_ = inst;
+		}
+		return inst;
+	}
+
+	SharedTemplateLoader() { worker_thread_ = std::thread(&SharedTemplateLoader::worker_loop, this); }
+
+	~SharedTemplateLoader()
+	{
+		{
+			std::lock_guard<std::mutex> lock(queue_mutex_);
+			stop_ = true;
+			jobs_.clear();
+		}
+		cv_.notify_all();
+		if (worker_thread_.joinable()) {
+			worker_thread_.join();
+		}
+	}
+
+	void enqueue(Engine *engine)
+	{
+		if (!engine) {
+			return;
+		}
+		{
+			std::lock_guard<std::mutex> lock(queue_mutex_);
+			if (stop_) {
+				return;
+			}
+			if (std::find(jobs_.begin(), jobs_.end(), engine) == jobs_.end()) {
+				jobs_.push_back(engine);
+			}
+		}
+		cv_.notify_one();
+	}
+
+	void detach_engine(Engine *engine)
+	{
+		std::unique_lock<std::mutex> lock(queue_mutex_);
+		jobs_.erase(std::remove(jobs_.begin(), jobs_.end(), engine), jobs_.end());
+		detach_cv_.wait(lock, [this, engine]() { return active_engine_ != engine; });
+	}
+
+private:
+	void worker_loop()
+	{
+		for (;;) {
+			Engine *engine = nullptr;
+			{
+				std::unique_lock<std::mutex> lock(queue_mutex_);
+				cv_.wait(lock, [this]() { return stop_ || !jobs_.empty(); });
+				if (stop_) {
+					return;
+				}
+				engine = jobs_.front();
+				jobs_.pop_front();
+				active_engine_ = engine;
+			}
+
+			std::optional<Engine::LoadRequest> req;
+			{
+				std::lock_guard<std::mutex> llock(engine->load_mutex_);
+				if (!engine->cancelled_ && engine->pending_request_.has_value()) {
+					req = std::move(*engine->pending_request_);
+					engine->pending_request_.reset();
+					engine->active_worker_request_id_ = req->request_id;
+				}
+			}
+
+			if (req.has_value()) {
+				engine->process_load_request(std::move(*req));
+			}
+
+			{
+				std::lock_guard<std::mutex> lock(queue_mutex_);
+				active_engine_ = nullptr;
+			}
+			detach_cv_.notify_all();
+		}
+	}
+
+	static inline std::mutex g_instance_mutex_;
+	static inline std::weak_ptr<SharedTemplateLoader> g_instance_;
+
+	std::mutex queue_mutex_;
+	std::condition_variable cv_;
+	std::condition_variable detach_cv_;
+	std::deque<Engine *> jobs_;
+	Engine *active_engine_{nullptr};
+	bool stop_{false};
+	std::thread worker_thread_;
+};
+
 Engine::Engine(std::size_t queue_capacity)
 	: published_snapshot_(std::make_shared<const Snapshot>()),
-	  queue_(queue_capacity)
+	  queue_(queue_capacity),
+	  shared_loader_(SharedTemplateLoader::acquire())
 {
+	drained_commands_.reserve(64);
+	pending_events_.reserve(16);
+	dispatch_events_scratch_.reserve(16);
+	sinks_copy_scratch_.reserve(8);
+
 	AnimatorEventCallbacks callbacks;
 	callbacks.on_clip_started = [this](std::string_view clip_name, std::optional<std::string_view> parent_name) {
+		snapshot_dirty_ = true;
 		ClipStartedEvent ev;
 		ev.clip = std::string(clip_name);
 		if (parent_name.has_value()) {
@@ -253,101 +349,104 @@ Engine::Engine(std::size_t queue_capacity)
 		emit_event(std::move(ev));
 	};
 	callbacks.on_clip_finished = [this](std::string_view clip_name, bool stopped) {
+		snapshot_dirty_ = true;
 		ClipFinishedEvent ev;
 		ev.clip = std::string(clip_name);
 		ev.reason = stopped ? ClipFinishReason::Stopped : ClipFinishReason::End;
 		emit_event(std::move(ev));
 	};
 	animator_.set_event_callbacks(std::move(callbacks));
-
-	worker_thread_ = std::thread(&Engine::worker_loop, this);
 }
 
 Engine::~Engine()
 {
 	{
-		std::lock_guard<std::mutex> lock(worker_mutex_);
-		stop_worker_ = true;
+		std::lock_guard<std::mutex> lock(load_mutex_);
+		cancelled_ = true;
 		pending_request_.reset();
 	}
-	worker_cv_.notify_all();
-	if (worker_thread_.joinable()) {
-		worker_thread_.join();
+	idle_cv_.notify_all();
+	if (shared_loader_) {
+		shared_loader_->detach_engine(this);
+		shared_loader_.reset();
 	}
 }
 
-void Engine::worker_loop()
+void Engine::mark_load_finished(uint64_t req_id)
 {
-	for (;;) {
-		LoadRequest req;
-		{
-			std::unique_lock<std::mutex> lock(worker_mutex_);
-			worker_cv_.wait(lock, [this]() { return stop_worker_ || pending_request_.has_value(); });
-			if (stop_worker_) {
-				return;
-			}
-			req = std::move(*pending_request_);
-			pending_request_.reset();
-			worker_busy_ = true;
-		}
-
-		try {
-			TemplateLoadResult res = load_template_package(req.dir);
-
-			// Check if a newer load request already superseded this one before pushing
-			bool superseded = false;
-			{
-				std::lock_guard<std::mutex> lock(worker_mutex_);
-				if (stop_worker_ || pending_request_.has_value() ||
-				    req.request_id < next_request_id_.load(std::memory_order_acquire)) {
-					superseded = true;
-				}
-			}
-
-			if (!superseded) {
-				if (res.is_ok() && res.loaded.has_value()) {
-					CmdApplyLoadedTemplate cmd;
-					cmd.tpl = std::make_shared<const LoadedTemplate>(std::move(*res.loaded));
-					cmd.directory = req.dir;
-					cmd.warnings = res.warnings();
-					cmd.persisted_by_template = std::move(req.persisted);
-					cmd.preserve_current_controls = req.preserve_current_controls;
-					cmd.request_id = req.request_id;
-					queue_.push(std::move(cmd), true);
-				} else {
-					CmdReportTemplateError cmd;
-					cmd.errors = res.errors();
-					if (cmd.errors.empty()) {
-						cmd.errors.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E003",
-										"", "failed to load template"});
-					}
-					cmd.request_id = req.request_id;
-					queue_.push(std::move(cmd), true);
-				}
-			}
-		} catch (const std::exception &ex) {
-			CmdReportTemplateError cmd;
-			cmd.errors.push_back(
-				Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "",
-					   std::string("unexpected error loading template: ") + ex.what()});
-			cmd.request_id = req.request_id;
-			queue_.push(std::move(cmd), true);
-		} catch (...) {
-			CmdReportTemplateError cmd;
-			cmd.errors.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "",
-							"unexpected unknown error loading template"});
-			cmd.request_id = req.request_id;
-			queue_.push(std::move(cmd), true);
-		}
-
-		{
-			std::lock_guard<std::mutex> lock(worker_mutex_);
-			worker_busy_ = false;
-			if (!pending_request_.has_value()) {
-				idle_cv_.notify_all();
-			}
-		}
+	std::lock_guard<std::mutex> lock(load_mutex_);
+	if (active_worker_request_id_ == req_id) {
+		active_worker_request_id_ = 0;
 	}
+	if (!pending_request_.has_value() && active_worker_request_id_ == 0) {
+		idle_cv_.notify_all();
+	}
+}
+
+void Engine::process_load_request(LoadRequest req)
+{
+	try {
+		TemplateLoadResult res = load_template_package(req.dir);
+
+		std::shared_ptr<void> prepared;
+		if (res.is_ok() && res.loaded.has_value()) {
+			TemplatePrepareHook prep_hook;
+			{
+				std::lock_guard<std::mutex> hlock(prepare_hook_mutex_);
+				prep_hook = template_prepare_hook_;
+			}
+			if (prep_hook) {
+				prepared = prep_hook(*res.loaded);
+			}
+		}
+
+		// Check if a newer load request already superseded this one before pushing
+		bool superseded = false;
+		{
+			std::lock_guard<std::mutex> lock(load_mutex_);
+			if (cancelled_ || pending_request_.has_value() ||
+			    req.request_id < next_request_id_.load(std::memory_order_acquire)) {
+				superseded = true;
+			}
+		}
+
+		if (!superseded) {
+			if (res.is_ok() && res.loaded.has_value()) {
+				CmdApplyLoadedTemplate cmd;
+				cmd.tpl = std::make_shared<const LoadedTemplate>(std::move(*res.loaded));
+				cmd.prepared_assets = std::move(prepared);
+				cmd.directory = req.dir;
+				cmd.warnings = res.warnings();
+				cmd.persisted_by_template = std::move(req.persisted);
+				cmd.preserve_current_controls = req.preserve_current_controls;
+				cmd.request_id = req.request_id;
+				queue_.push(std::move(cmd), true);
+			} else {
+				CmdReportTemplateError cmd;
+				cmd.errors = res.errors();
+				if (cmd.errors.empty()) {
+					cmd.errors.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "",
+									"failed to load template"});
+				}
+				cmd.request_id = req.request_id;
+				queue_.push(std::move(cmd), true);
+			}
+		}
+	} catch (const std::exception &ex) {
+		CmdReportTemplateError cmd;
+		cmd.errors.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "",
+						std::string("unexpected error loading template: ") + ex.what()});
+		cmd.request_id = req.request_id;
+		queue_.push(std::move(cmd), true);
+	} catch (...) {
+		CmdReportTemplateError cmd;
+		cmd.errors.push_back(
+			Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "", "unexpected unknown error loading template"});
+		cmd.request_id = req.request_id;
+		queue_.push(std::move(cmd), true);
+	}
+
+	mark_load_finished(req.request_id);
 }
 
 Result<void> Engine::load_template(const std::filesystem::path &dir, PersistedControlsByTemplate persisted,
@@ -365,10 +464,12 @@ Result<void> Engine::load_template(const std::filesystem::path &dir, PersistedCo
 
 	const uint64_t req_id = next_request_id_.fetch_add(1, std::memory_order_acq_rel) + 1;
 	{
-		std::lock_guard<std::mutex> lock(worker_mutex_);
+		std::lock_guard<std::mutex> lock(load_mutex_);
 		pending_request_ = LoadRequest{req_id, dir, std::move(persisted), preserve_current_controls};
 	}
-	worker_cv_.notify_one();
+	if (shared_loader_) {
+		shared_loader_->enqueue(this);
+	}
 	return Result<void>::ok();
 }
 
@@ -393,7 +494,7 @@ void Engine::clear_template()
 	}
 	const uint64_t req_id = next_request_id_.fetch_add(1, std::memory_order_acq_rel) + 1;
 	{
-		std::lock_guard<std::mutex> lock(worker_mutex_);
+		std::lock_guard<std::mutex> lock(load_mutex_);
 		pending_request_.reset();
 	}
 	queue_.push(CmdClearTemplate{req_id}, true);
@@ -401,14 +502,15 @@ void Engine::clear_template()
 
 void Engine::wait_for_pending_loads()
 {
-	std::unique_lock<std::mutex> lock(worker_mutex_);
-	idle_cv_.wait(lock, [this]() { return stop_worker_ || (!worker_busy_ && !pending_request_.has_value()); });
+	std::unique_lock<std::mutex> lock(load_mutex_);
+	idle_cv_.wait(lock,
+		      [this]() { return cancelled_ || (active_worker_request_id_ == 0 && !pending_request_.has_value()); });
 }
 
 bool Engine::is_loading_template() const noexcept
 {
-	std::lock_guard<std::mutex> lock(worker_mutex_);
-	return worker_busy_ || pending_request_.has_value();
+	std::lock_guard<std::mutex> lock(load_mutex_);
+	return active_worker_request_id_ != 0 || pending_request_.has_value();
 }
 
 TemplateInfo Engine::template_info() const
@@ -455,6 +557,12 @@ void Engine::unsubscribe(EventSink *sink)
 	}
 	std::lock_guard<std::mutex> lock(sinks_mutex_);
 	sinks_.erase(std::remove(sinks_.begin(), sinks_.end(), sink), sinks_.end());
+}
+
+void Engine::set_template_prepare_hook(TemplatePrepareHook hook)
+{
+	std::lock_guard<std::mutex> lock(prepare_hook_mutex_);
+	template_prepare_hook_ = std::move(hook);
 }
 
 void Engine::set_template_applied_hook(TemplateAppliedHook hook)
@@ -614,17 +722,17 @@ void Engine::dispatch_pending_events()
 	if (pending_events_.empty()) {
 		return;
 	}
-	std::vector<EngineEvent> events;
-	events.swap(pending_events_);
+	dispatch_events_scratch_.clear();
+	dispatch_events_scratch_.swap(pending_events_);
 
-	std::vector<EventSink *> sinks_copy;
+	sinks_copy_scratch_.clear();
 	{
 		std::lock_guard<std::mutex> lock(sinks_mutex_);
-		sinks_copy = sinks_;
+		sinks_copy_scratch_ = sinks_;
 	}
 
-	for (const auto &ev : events) {
-		for (EventSink *sink : sinks_copy) {
+	for (const auto &ev : dispatch_events_scratch_) {
+		for (EventSink *sink : sinks_copy_scratch_) {
 			if (sink) {
 				sink->on_engine_event(ev);
 			}
@@ -656,10 +764,10 @@ void Engine::clear_active_template_on_tick()
 	active_directory_.clear();
 	scene_ = Scene{};
 	if (template_applied_hook_) {
-		template_applied_hook_(nullptr, scene_);
+		template_applied_hook_(nullptr, nullptr, scene_);
 	}
 	++template_generation_;
-	publish_snapshot_unlocked();
+	snapshot_dirty_ = true;
 }
 
 void Engine::apply_control_in_tick(std::string_view key, PropertyValue val, ChangeOrigin origin, bool evaluate_now)
@@ -680,6 +788,7 @@ void Engine::apply_control_in_tick(std::string_view key, PropertyValue val, Chan
 		scene_.evaluate_transforms();
 	}
 
+	snapshot_dirty_ = true;
 	emit_event(StateChangedEvent{std::string(key), std::move(primary_path), std::move(val), origin});
 }
 
@@ -721,6 +830,7 @@ void Engine::reset_controls_in_tick(ChangeOrigin origin)
 			emit_event(StateChangedEvent{ctrl.key, std::move(primary_path), std::move(*def_val), origin});
 		}
 	}
+	snapshot_dirty_ = true;
 	scene_.evaluate_transforms();
 }
 
@@ -747,7 +857,7 @@ void Engine::apply_loaded_template(CmdApplyLoadedTemplate &cmd)
 
 	// Allow Renderer to inspect SVG rest bboxes and prepare textures before initial transforms
 	if (template_applied_hook_) {
-		template_applied_hook_(active_template_, scene_);
+		template_applied_hook_(active_template_, std::move(cmd.prepared_assets), scene_);
 	}
 
 	// Step 2: Apply initialState via Animator::set_target
@@ -799,7 +909,7 @@ void Engine::apply_loaded_template(CmdApplyLoadedTemplate &cmd)
 
 	scene_.evaluate_transforms();
 	++template_generation_;
-	publish_snapshot_unlocked();
+	snapshot_dirty_ = true;
 
 	emit_event(TemplateLoadedEvent{tpl_id, active_template_->manifest.meta.name, template_generation_,
 				       std::move(warnings)});
@@ -807,9 +917,9 @@ void Engine::apply_loaded_template(CmdApplyLoadedTemplate &cmd)
 
 void Engine::tick(float seconds)
 {
-	std::deque<Command> commands = queue_.drain();
+	queue_.drain_into(drained_commands_);
 
-	for (auto &cmd : commands) {
+	for (auto &cmd : drained_commands_) {
 		std::visit(
 			[&](auto &c) {
 				using T = std::decay_t<decltype(c)>;
@@ -864,6 +974,7 @@ void Engine::tick(float seconds)
 				} else if constexpr (std::is_same_v<T, CmdResetOnShow>) {
 					if (active_template_) {
 						animator_.set_target(&active_template_->manifest, &scene_, true);
+						snapshot_dirty_ = true;
 					}
 				} else if constexpr (std::is_same_v<T, CmdResetControls>) {
 					reset_controls_in_tick(c.origin);
@@ -871,13 +982,21 @@ void Engine::tick(float seconds)
 			},
 			cmd);
 	}
+	drained_commands_.clear();
 
 	if (active_template_) {
 		animator_.tick(static_cast<double>(seconds));
+		if (scene_.transforms_dirty()) {
+			scene_.evaluate_transforms();
+		}
 	}
 
 	++tick_index_;
-	publish_snapshot_unlocked();
+	tick_count_.store(tick_index_, std::memory_order_relaxed);
+	if (snapshot_dirty_) {
+		publish_snapshot_unlocked();
+		snapshot_dirty_ = false;
+	}
 	dispatch_pending_events();
 }
 

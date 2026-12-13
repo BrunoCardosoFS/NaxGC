@@ -41,10 +41,10 @@ public:
 	void schedule(const ActionStepDef &step);
 
 	/**
-	 * Advances pending delayed steps by dt and returns steps that have become due,
+	 * Advances pending delayed steps by dt and appends steps that have become due to `out_ready`,
 	 * along with their residual overshoot time.
 	 */
-	std::vector<ReadyActionStep> advance(double dt);
+	void advance(double dt, std::vector<ReadyActionStep> &out_ready);
 
 	void clear() noexcept { pending_steps_.clear(); }
 

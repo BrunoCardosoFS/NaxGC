@@ -331,3 +331,26 @@ TEST_CASE("Engine::reset_controls restores all panel controls to template defaul
 	}
 	CHECK(state_changed_count == 5);
 }
+
+TEST_CASE("Engine snapshot is published on demand and tick_count advances")
+{
+	Engine engine;
+	REQUIRE(engine.load_template(repo_template_dir()).is_ok());
+	engine.wait_for_pending_loads();
+	engine.tick(1.0f / 60.0f);
+
+	const auto s1 = engine.snapshot();
+	const uint64_t t1 = engine.tick_count();
+	for (int i = 0; i < 10; ++i) {
+		engine.tick(1.0f / 60.0f);
+	}
+	const auto s2 = engine.snapshot();
+	CHECK(engine.tick_count() == t1 + 10);
+	CHECK(s1.get() == s2.get());
+
+	REQUIRE(engine.set_control("linha1", std::string("Updated")).is_ok());
+	engine.tick(1.0f / 60.0f);
+	const auto s3 = engine.snapshot();
+	CHECK(s3.get() != s2.get());
+	CHECK(std::get<std::string>(s3->controls.at("linha1")) == "Updated");
+}

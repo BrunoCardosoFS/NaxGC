@@ -1,6 +1,6 @@
 # Roadmap de Desenvolvimento - NaxGC
 
-> **Fase Atual do Projeto: `dev` (pré-`0.1.0`)** — Marcos **M0 a M5 concluídos**. Ordem pensada para validar o maior risco primeiro (fluidez a 60 fps) e só depois construir o restante em cima. A partir da versão `0.1.0` o projeto entra em **Alpha (`0.x.x`)**, seguindo depois para **Beta**, **Release Candidates (`1.0.0-rc-x`)** e a primeira versão estável **`1.0.0`**.
+> **Fase Atual do Projeto: `dev` (pré-`0.1.0`)** — Marcos **M0 a M6 concluídos**. Ordem pensada para validar o maior risco primeiro (fluidez a 60 fps) e só depois construir o restante em cima. A partir da versão `0.1.0` o projeto entra em **Alpha (`0.x.x`)**, seguindo depois para **Beta**, **Release Candidates (`1.0.0-rc-x`)** e a primeira versão estável **`1.0.0`**.
 
 Abaixo estão listados os marcos de desenvolvimento do **NaxGC**, o ciclo de versões, o detalhamento com critérios de aceite de cada marco, o checklist para a `v0.1.0` e o backlog pós-`0.1.0`.
 
@@ -21,7 +21,7 @@ Abaixo estão listados os marcos de desenvolvimento do **NaxGC**, o ciclo de ver
 | **M3** | **Rasterização e cena:** hierarquia de layers e propriedades tipadas, rasterização SVG via `lunasvg` com cache e escala híbrida, layers `text` via Qt (`shrink`/`clip`/`ellipsis`/`wrap`), z-order e re-rasterização sob demanda. | ✅ |
 | **M4** | **Animator:** clips, tracks `from/to` e `keys`, easings (incl. `cubic-bezier`), triggers (`at`, `on: end`, `on: marker:*`), modos `linked`/`detached`, tempo residual, interrupção, `states`, `actions` e golden tests. | ✅ |
 | **M5** | **Máscaras:** `gs_texrender` para layer mascarada e máscara, shader `.effect` de composição (`alpha` e `inverse`) e pool de `texrender` sem alocação por quadro. | ✅ |
-| **M6** | **Painel de controle (dock Qt):** seletor de instância, factory de controles (`text`, `number`, `toggle`, `color`, `dropdown`, `button`, `label`), seções colapsáveis, persistência por template e hotkeys do OBS. | 🔴 |
+| **M6** | **Painel de controle (dock Qt):** seletor de instância, factory de controles (`text`, `number`, `toggle`, `color`, `dropdown`, `button`, `label`), seções colapsáveis, persistência por template e hotkeys do OBS. | ✅ |
 | **M7** | **Controle via obs-websocket:** registro do vendor `naxgc`, requests (`get_state`, `set`, `set_many`, `action`, `play`, `stop`, `load_template`), eventos, sincronismo com o painel e exemplos. | 🔴 |
 | **M8** | **Experiência de autoria:** hot reload (`QFileSystemWatcher`) preservando valores, overlay de debug, mensagens de erro com linha/caminho do JSON, guia de autoria completo e segundo template. | 🔴 |
 | **M9** | **Release 0.1:** empacotamento por plataforma, licença GPL v2, revisão de segurança do carregamento de templates, changelog e documentação de instalação. | 🔴 |
@@ -30,7 +30,7 @@ Abaixo estão listados os marcos de desenvolvimento do **NaxGC**, o ciclo de ver
 
 ## 🔄 Ciclo de Versões e Estados do Projeto
 
-- **`dev` (atual):** desenvolvimento inicial pré-`0.1.0` (M0 a M5 concluídos).
+- **`dev` (atual):** desenvolvimento inicial pré-`0.1.0` (M0 a M6 concluídos).
 - **`0.1.0` e série `0.x.x` (`alpha`):** a partir do lançamento da `0.1.0`, o projeto passa a **Alpha** com entregas incrementais `0.x.x`.
 - **Transição para `beta`:** quando o conjunto de funcionalidades principais estiver completo e em estabilização.
 - **Release Candidates (`1.0.0-rc-x`):** versões candidatas após a fase Beta para validação final.
@@ -95,12 +95,12 @@ Cada marco só é marcado como finalizado (✅) quando todos os seus itens e seu
 
 **Aceite:** texto do template é revelado pela máscara; sem custo perceptível em frame time.
 
-### 🔴 M6 — Painel de controle (dock Qt)
-- [ ] Dock com seletor de instância (fonte NaxGC alvo)
-- [ ] Factory de controles: `text`, `number`, `toggle`, `color`, `dropdown`, `button`, `label`
-- [ ] Seções (colapsáveis) e reconstrução ao trocar/recarregar template
-- [ ] Persistência dos valores por template nas settings da fonte
-- [ ] Hotkeys do OBS registradas para botões com `hotkey`
+### ✅ M6 — Painel de controle (dock Qt)
+- [x] Dock com seletor de instância (fontes NaxGC alvo)
+- [x] Factory de controles: `text`, `number`, `toggle`, `color`, `dropdown`, `button`, `label`
+- [x] Seções (colapsáveis) e reconstrução ao trocar/recarregar template
+- [x] Persistência dos valores por template nas settings da fonte
+- [x] Hotkeys do OBS registradas para botões com `hotkey`
 
 **Aceite:** painel do `template/` aparece e controla a cena; zero código específico do template no C++.
 
@@ -135,7 +135,7 @@ Cada marco só é marcado como finalizado (✅) quando todos os seus itens e seu
 
 O objetivo da **`v0.1.0`** é entregar o fluxo completo de operação e autoria do NaxGC sem código específico de template no C++:
 
-- [ ] Dock Qt gerado dinamicamente a partir do `manifest.json` (M6).
+- [x] Dock Qt gerado dinamicamente a partir do `manifest.json` (M6).
 - [ ] Vendor `naxgc` no `obs-websocket` sincronizado com o painel (M7).
 - [ ] Hot reload funcional com preservação de valores e mensagens de erro claras (M8).
 - [ ] Revisão de segurança, empacotamento por plataforma e guia de instalação (M9).

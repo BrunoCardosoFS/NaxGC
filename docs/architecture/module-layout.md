@@ -1,6 +1,6 @@
 # Organização do código-fonte
 
-Estrutura de `src/` (`core`, `render` e `obs` implementados; `ui` e `ws` previstos nos marcos M6 e M7). Nomes de pastas e namespaces: `naxgc::<módulo>`.
+Estrutura de `src/` (`core`, `render`, `obs` e `ui` implementados; `ws` previsto no marco M7). Nomes de pastas e namespaces: `naxgc::<módulo>`.
 
 ```
 src/
@@ -9,7 +9,7 @@ src/
 │   ├── manifest/                # modelo tipado + parser + validação + svg_inspector
 │   ├── scene/                   # Layer, Property, hierarquia, estados
 │   ├── anim/                    # Clip, Track, Trigger, Easing, Animator, ActionScheduler
-│   ├── engine/                  # (a criar) Engine, Command, CommandQueue, API pública
+│   ├── engine/                  # Engine, CommandQueue, Snapshot, EventSink, persistência JSON
 │   └── util/                    # resultado/erro, cores, matrizes 2D, paths seguros
 ├── render/                      # depende de core + libobs graphics + lunasvg + Qt (texto)
 │   ├── rasterizer_svg.cpp
@@ -18,11 +18,13 @@ src/
 │   ├── texrender_pool.cpp
 │   └── renderer.cpp             # desenho em z-order, máscaras e effects
 ├── obs/                         # integração com libobs
-│   ├── naxgc_source.cpp         # obs_source_info (create/tick/render/properties)
-│   ├── settings.cpp             # (M6)
-│   └── hotkeys.cpp              # (M6)
-├── ui/                          # (M6) dock Qt
+│   ├── naxgc_source.cpp         # obs_source_info (create/tick/render/properties/save)
+│   ├── source_registry.cpp      # registro thread-safe de instâncias ativas
+│   ├── settings.cpp             # persistência por template em obs_data_t
+│   └── hotkeys.cpp              # hotkeys dinâmicas por fonte/template
+├── ui/                          # dock Qt gerado do manifest
 │   ├── dock.cpp
+│   ├── collapsible_section.cpp  # seções colapsáveis em 1–3 colunas
 │   ├── control_factory.cpp      # um widget por tipo de controle
 │   └── instance_selector.cpp
 └── ws/                          # (M7) vendor API do obs-websocket
@@ -30,7 +32,8 @@ src/
     └── requests.cpp
 tests/
 ├── test_main.cpp
-├── core/                        # animator, easing, manifest, rasterizer, scene, mask, golden
+├── core/                        # animator, easing, engine, manifest, rasterizer, scene, mask, golden
+├── ui/                          # control_factory e seções colapsáveis
 └── fixtures/manifests/{valid,invalid}/
 schemas/manifest.schema.json
 ```

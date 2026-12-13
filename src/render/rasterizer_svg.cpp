@@ -542,9 +542,10 @@ RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double 
 	if (cache_it != data_->cached_layer_docs.end() && cache_it->second.doc) {
 		CachedLayerSvgDoc &cached = cache_it->second;
 		const bool overrides_changed =
-			!cached.has_applied_overrides ? (req_fill.has_value() || req_stroke.has_value() || req_sw.has_value())
-						      : (cached.last_fill != req_fill || cached.last_stroke != req_stroke ||
-							 cached.last_stroke_width != req_sw);
+			!cached.has_applied_overrides
+				? (req_fill.has_value() || req_stroke.has_value() || req_sw.has_value())
+				: (cached.last_fill != req_fill || cached.last_stroke != req_stroke ||
+				   cached.last_stroke_width != req_sw);
 
 		if (overrides_changed) {
 			if (cached.is_direct_shape) {
@@ -553,9 +554,10 @@ RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double 
 					if (req_fill.has_value()) {
 						elem.setAttribute("fill", format_rgb_hex(*req_fill));
 						if (req_fill->a < 255) {
-							elem.setAttribute("fill-opacity",
-									  format_number(static_cast<double>(req_fill->a) /
-											255.0));
+							elem.setAttribute(
+								"fill-opacity",
+								format_number(static_cast<double>(req_fill->a) /
+									      255.0));
 						} else {
 							elem.removeAttribute("fill-opacity");
 						}
@@ -613,7 +615,8 @@ RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double 
 					cached.doc = std::move(rebuilt);
 				}
 			}
-			cached.has_applied_overrides = (req_fill.has_value() || req_stroke.has_value() || req_sw.has_value());
+			cached.has_applied_overrides =
+				(req_fill.has_value() || req_stroke.has_value() || req_sw.has_value());
 			cached.last_fill = req_fill;
 			cached.last_stroke = req_stroke;
 			cached.last_stroke_width = req_sw;

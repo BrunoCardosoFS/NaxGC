@@ -96,9 +96,8 @@ void InstanceSelector::schedule_refresh(uint64_t preferred_id, uint64_t fallback
 		this,
 		[this, preferred_id, fallback_if_empty]() {
 			const uint64_t cur_id = current_instance_id();
-			const uint64_t keep_id = (preferred_id != 0)
-							 ? preferred_id
-							 : (cur_id != 0 ? cur_id : fallback_if_empty);
+			const uint64_t keep_id = (preferred_id != 0) ? preferred_id
+								     : (cur_id != 0 ? cur_id : fallback_if_empty);
 			rebuild_combo(keep_id);
 		},
 		Qt::QueuedConnection);

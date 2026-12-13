@@ -111,6 +111,7 @@ if(MSVC AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES "sccache")
 endif()
 
 if(_naxgc_use_pch)
+  # gersemi: off
   target_precompile_headers(
     naxgc_core
     PRIVATE
@@ -137,6 +138,7 @@ if(_naxgc_use_pch)
       <QVBoxLayout>
       <QWidget>
   )
+  # gersemi: on
 endif()
 
 add_library(${CMAKE_PROJECT_NAME} MODULE)

@@ -519,7 +519,8 @@ void Renderer::draw_masked_layer(const Scene &scene, std::size_t layer_index, co
 	std::optional<Mat2D> inv_mask_uv_to_canvas;
 	if (!mask_invisible) {
 		const Mat2D mask_uv_to_canvas =
-			mask_layer.world_matrix * Mat2D::translation(mask_slot->canvas_rect.x, mask_slot->canvas_rect.y) *
+			mask_layer.world_matrix *
+			Mat2D::translation(mask_slot->canvas_rect.x, mask_slot->canvas_rect.y) *
 			Mat2D::scale(mask_slot->canvas_rect.width, mask_slot->canvas_rect.height);
 		inv_mask_uv_to_canvas = mask_uv_to_canvas.inverted();
 	}
@@ -538,9 +539,9 @@ void Renderer::draw_masked_layer(const Scene &scene, std::size_t layer_index, co
 	}
 
 	// Single-pass GPU mask: compute affine transform mapping layer UV [0..1]^2 -> mask UV [0..1]^2
-	const Mat2D layer_uv_to_canvas =
-		layer.world_matrix * Mat2D::translation(layer_slot->canvas_rect.x, layer_slot->canvas_rect.y) *
-		Mat2D::scale(layer_slot->canvas_rect.width, layer_slot->canvas_rect.height);
+	const Mat2D layer_uv_to_canvas = layer.world_matrix *
+					 Mat2D::translation(layer_slot->canvas_rect.x, layer_slot->canvas_rect.y) *
+					 Mat2D::scale(layer_slot->canvas_rect.width, layer_slot->canvas_rect.height);
 	const Mat2D layer_uv_to_mask_uv = (*inv_mask_uv_to_canvas) * layer_uv_to_canvas;
 
 	const double tex_to_canvas_sx = layer_slot->canvas_rect.width / static_cast<double>(layer_slot->width);

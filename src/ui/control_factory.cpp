@@ -236,7 +236,9 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 		bound.type = ControlType::Text;
 		bound.widget = edit;
 		bound.flush_pending = flush_pending;
-		bound.cancel_pending = [debounce]() { debounce->stop(); };
+		bound.cancel_pending = [debounce]() {
+			debounce->stop();
+		};
 		bound.apply_external_value = [edit, debounce](const PropertyValue &v) {
 			if (const auto *s = std::get_if<std::string>(&v)) {
 				debounce->stop();
@@ -322,7 +324,9 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 	bound.type = ControlType::Text;
 	bound.widget = edit;
 	bound.flush_pending = flush_pending;
-	bound.cancel_pending = [debounce]() { debounce->stop(); };
+	bound.cancel_pending = [debounce]() {
+		debounce->stop();
+	};
 	bound.apply_external_value = [edit, debounce](const PropertyValue &v) {
 		if (const auto *s = std::get_if<std::string>(&v)) {
 			debounce->stop();

@@ -163,8 +163,8 @@ void run_ui_sync_task(void *param)
 		}
 
 		if (do_status || do_persisted || task->sync_hotkeys) {
-			obs_source_t *src =
-				shared->weak_source ? obs_weak_source_get_source(shared->weak_source) : nullptr;
+			obs_source_t *src = shared->weak_source ? obs_weak_source_get_source(shared->weak_source)
+								: nullptr;
 			if (!src) {
 				return;
 			}
@@ -363,8 +363,7 @@ static void on_source_renamed(void *data, calldata_t *cd)
 		}
 		const char *new_name = nullptr;
 		if (calldata_get_string(cd, "new_name", &new_name) && new_name) {
-			SourceRegistry::instance().update_name(context->shared->registry_record->instance_id,
-							       new_name);
+			SourceRegistry::instance().update_name(context->shared->registry_record->instance_id, new_name);
 		}
 	} catch (const std::exception &ex) {
 		blog(LOG_ERROR, "[NaxGC] Exception in on_source_renamed: %s", ex.what());
@@ -573,19 +572,17 @@ static void *naxgc_source_create(obs_data_t *settings, obs_source_t *source)
 
 		NaxgcSource *raw_ctx = context.get();
 		context->shared->engine->set_template_prepare_hook(
-			[](const LoadedTemplate &tpl) -> std::shared_ptr<void> {
-				return SvgRasterizer::prepare(tpl);
-			});
-		context->shared->engine->set_template_applied_hook(
-			[raw_ctx](std::shared_ptr<const LoadedTemplate> tpl, std::shared_ptr<void> prepared,
-				  Scene &scene) {
-				if (tpl) {
-					auto prepared_svg = std::static_pointer_cast<PreparedSvgData>(prepared);
-					raw_ctx->renderer.set_template(std::move(tpl), scene, std::move(prepared_svg));
-				} else {
-					raw_ctx->renderer.clear();
-				}
-			});
+			[](const LoadedTemplate &tpl) -> std::shared_ptr<void> { return SvgRasterizer::prepare(tpl); });
+		context->shared->engine->set_template_applied_hook([raw_ctx](std::shared_ptr<const LoadedTemplate> tpl,
+									     std::shared_ptr<void> prepared,
+									     Scene &scene) {
+			if (tpl) {
+				auto prepared_svg = std::static_pointer_cast<PreparedSvgData>(prepared);
+				raw_ctx->renderer.set_template(std::move(tpl), scene, std::move(prepared_svg));
+			} else {
+				raw_ctx->renderer.clear();
+			}
+		});
 		context->shared->engine->subscribe(context->event_sink.get());
 
 		const char *path = settings ? obs_data_get_string(settings, "template_path") : "";

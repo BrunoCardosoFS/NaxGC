@@ -814,7 +814,8 @@ Result<PropertyValue> Scene::get_layer_property_effective(std::string_view layer
 	}
 	if (!get_layer_property_kind(layer->type, prop_name).has_value()) {
 		return Result<PropertyValue>::err(Error{"NXG-R001", "property '" + std::string(prop_name) +
-								    "' does not exist on layer '" + layer->name + "'"});
+									    "' does not exist on layer '" +
+									    layer->name + "'"});
 	}
 	return Result<PropertyValue>::ok(read_layer_prop_value(*layer, parse_property_id(prop_name), false));
 }
@@ -828,7 +829,8 @@ Result<PropertyValue> Scene::get_layer_property_base(std::string_view layer_name
 	}
 	if (!get_layer_property_kind(layer->type, prop_name).has_value()) {
 		return Result<PropertyValue>::err(Error{"NXG-R001", "property '" + std::string(prop_name) +
-								    "' does not exist on layer '" + layer->name + "'"});
+									    "' does not exist on layer '" +
+									    layer->name + "'"});
 	}
 	return Result<PropertyValue>::ok(read_layer_prop_value(*layer, parse_property_id(prop_name), true));
 }

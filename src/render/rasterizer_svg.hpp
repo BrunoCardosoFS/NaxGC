@@ -109,10 +109,7 @@ public:
 	/**
 	 * Returns true if the template has visual SVG primitives not covered by any declared layer (NXG-W001).
 	 */
-	bool has_implicit_background() const noexcept
-	{
-		return data_ ? data_->has_implicit_background : false;
-	}
+	bool has_implicit_background() const noexcept { return data_ ? data_->has_implicit_background : false; }
 
 	/**
 	 * Rasterizes the uncovered implicit static background elements (if any).

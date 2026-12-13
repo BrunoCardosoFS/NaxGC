@@ -184,7 +184,8 @@ bool TextRasterizer::register_fonts_on_ui(const LoadedTemplate &tpl)
 		const int id = QFontDatabase::addApplicationFontFromData(raw);
 		if (id != -1) {
 			const QStringList families = QFontDatabase::applicationFontFamilies(id);
-			std::string real_family = !families.isEmpty() ? families.first().toStdString() : font_data.family;
+			std::string real_family = !families.isEmpty() ? families.first().toStdString()
+								      : font_data.family;
 			std::lock_guard<std::mutex> lock(reg.mutex);
 			reg.hash_to_family.emplace(key, std::move(real_family));
 			any_new = true;
@@ -292,8 +293,8 @@ RasterizedBitmap TextRasterizer::rasterize_layer(const SceneLayer &layer, double
 					target_size = std::floor(lo);
 					target_size = std::clamp(target_size, min_size,
 								 std::max(1.0, layer.props.size.effective()));
-					font = build_qfont(resolved_family, layer.weight, layer.italic,
-							   target_size, layer.letter_spacing);
+					font = build_qfont(resolved_family, layer.weight, layer.italic, target_size,
+							   layer.letter_spacing);
 				}
 			}
 		}

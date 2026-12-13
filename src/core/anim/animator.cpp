@@ -304,9 +304,8 @@ void Animator::spawn_trigger_children(std::vector<TriggerSpawnRequest> &requests
 		}
 
 		const uint64_t inst_id = ++next_instance_id_;
-		auto child_inst = std::make_unique<ClipInstance>(inst_id, *clip_def, *scene_,
-								 req.residual_time * req.speed, req.speed, req.mode,
-								 req.parent_id);
+		auto child_inst = std::make_unique<ClipInstance>(
+			inst_id, *clip_def, *scene_, req.residual_time * req.speed, req.speed, req.mode, req.parent_id);
 
 		std::optional<std::string_view> parent_name;
 		if (req.parent_id != 0) {
@@ -397,8 +396,8 @@ void Animator::tick(double seconds)
 				}
 			}
 			if (!found) {
-				evaluated_props_scratch_.push_back(EvaluatedProp{
-					ts.prop_handle, ts.layer_index, ts.prop_id, *ts.last_evaluated_value});
+				evaluated_props_scratch_.push_back(EvaluatedProp{ts.prop_handle, ts.layer_index,
+										 ts.prop_id, *ts.last_evaluated_value});
 			} else {
 				found->value = combine_blended_value(found->value, *ts.last_evaluated_value, ts.blend);
 			}
@@ -491,14 +490,14 @@ void Animator::tick(double seconds)
 			}
 		}
 
-		active_instances_.erase(
-			std::remove_if(active_instances_.begin(), active_instances_.end(),
-				       [this](const std::unique_ptr<ClipInstance> &cand) {
-					       return std::find(finished_ids_scratch_.begin(),
-								finished_ids_scratch_.end(),
-								cand->id()) != finished_ids_scratch_.end();
-				       }),
-			active_instances_.end());
+		active_instances_.erase(std::remove_if(active_instances_.begin(), active_instances_.end(),
+						       [this](const std::unique_ptr<ClipInstance> &cand) {
+							       return std::find(finished_ids_scratch_.begin(),
+										finished_ids_scratch_.end(),
+										cand->id()) !=
+								      finished_ids_scratch_.end();
+						       }),
+					active_instances_.end());
 	}
 
 	// 5. Evaluate world matrices and visibility transforms (only if dirty)

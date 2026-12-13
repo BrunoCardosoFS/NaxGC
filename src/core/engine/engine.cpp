@@ -440,8 +440,8 @@ void Engine::process_load_request(LoadRequest req)
 		queue_.push(std::move(cmd), true);
 	} catch (...) {
 		CmdReportTemplateError cmd;
-		cmd.errors.push_back(
-			Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "", "unexpected unknown error loading template"});
+		cmd.errors.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E003", "",
+						"unexpected unknown error loading template"});
 		cmd.request_id = req.request_id;
 		queue_.push(std::move(cmd), true);
 	}
@@ -503,8 +503,9 @@ void Engine::clear_template()
 void Engine::wait_for_pending_loads()
 {
 	std::unique_lock<std::mutex> lock(load_mutex_);
-	idle_cv_.wait(lock,
-		      [this]() { return cancelled_ || (active_worker_request_id_ == 0 && !pending_request_.has_value()); });
+	idle_cv_.wait(lock, [this]() {
+		return cancelled_ || (active_worker_request_id_ == 0 && !pending_request_.has_value());
+	});
 }
 
 bool Engine::is_loading_template() const noexcept

@@ -96,6 +96,11 @@ public:
 
 	void on_engine_event(const EngineEvent &event) override
 	{
+		if (!std::holds_alternative<StateChangedEvent>(event) &&
+		    !std::holds_alternative<TemplateLoadedEvent>(event) &&
+		    !std::holds_alternative<TemplateErrorEvent>(event)) {
+			return;
+		}
 		std::lock_guard<std::mutex> lock(mutex_);
 		if (!owner_) {
 			return;
@@ -229,6 +234,11 @@ NaxgcDock::~NaxgcDock()
 
 void NaxgcDock::clear_panel_bindings()
 {
+	for (auto &b : bindings_) {
+		if (b.cancel_pending) {
+			b.cancel_pending();
+		}
+	}
 	bindings_.clear();
 	if (!body_layout_) {
 		return;
@@ -431,7 +441,7 @@ void NaxgcDock::rebuild_from_active_source()
 	const ControlValueMap initial_vals = snap ? snap->controls : ControlValueMap{};
 	std::vector<Diagnostic> ui_warnings = warnings;
 
-	PanelBuildResult built = build_panel_ui(*tpl->manifest.panel, initial_vals, *current_engine_, body_host_,
+	PanelBuildResult built = build_panel_ui(*tpl->manifest.panel, initial_vals, current_engine_, body_host_,
 						[&ui_warnings](const std::string &msg) {
 							blog(LOG_WARNING, "[NaxGC] %s", msg.c_str());
 							ui_warnings.push_back(Diagnostic{DiagnosticSeverity::Warning,

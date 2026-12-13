@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,7 @@ struct BoundControlWidget {
 	QWidget *widget{nullptr};
 	std::function<void(const PropertyValue &)> apply_external_value;
 	std::function<void()> flush_pending;
+	std::function<void()> cancel_pending;
 };
 
 struct PanelBuildResult {
@@ -50,8 +52,8 @@ struct PanelBuildResult {
  * Dynamically builds the Qt control hierarchy from a manifest `PanelDef`.
  * Pure Qt6::Widgets + Engine API (no libobs dependency).
  */
-PanelBuildResult build_panel_ui(const PanelDef &panel, const ControlValueMap &initial_values, Engine &engine,
-				QWidget *parent = nullptr,
+PanelBuildResult build_panel_ui(const PanelDef &panel, const ControlValueMap &initial_values,
+				std::weak_ptr<Engine> engine, QWidget *parent = nullptr,
 				std::function<void(const std::string &)> on_warning = nullptr);
 
 } // namespace naxgc::ui

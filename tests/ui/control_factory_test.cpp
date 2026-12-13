@@ -94,13 +94,13 @@ TEST_CASE("CollapsibleSection toggles collapsed state and builds multi-column gr
 
 TEST_CASE("ControlFactory builds template/ panel and syncs without echo")
 {
-	Engine engine;
-	CHECK(engine.load_template(repo_template_dir()).is_ok());
-	engine.wait_for_pending_loads();
-	engine.tick(1.0f / 60.0f);
+	auto engine = std::make_shared<Engine>();
+	CHECK(engine->load_template(repo_template_dir()).is_ok());
+	engine->wait_for_pending_loads();
+	engine->tick(1.0f / 60.0f);
 
-	const auto tpl = engine.active_template();
-	const auto snap = engine.snapshot();
+	const auto tpl = engine->active_template();
+	const auto snap = engine->snapshot();
 	REQUIRE(tpl != nullptr);
 	REQUIRE(tpl->manifest.panel.has_value());
 	REQUIRE(snap != nullptr);
@@ -127,20 +127,20 @@ TEST_CASE("ControlFactory builds template/ panel and syncs without echo")
 	REQUIRE(cb != nullptr);
 	CHECK(cb->isChecked() == true);
 	cb->setChecked(false);
-	engine.tick(1.0f / 60.0f);
-	CHECK(std::get<bool>(engine.snapshot()->controls.at("aovivo")) == false);
+	engine->tick(1.0f / 60.0f);
+	CHECK(std::get<bool>(engine->snapshot()->controls.at("aovivo")) == false);
 
 	// Dropdown widget -> Engine (applies state)
 	auto *combo = qobject_cast<QComboBox *>(b_tema->widget);
 	REQUIRE(combo != nullptr);
 	CHECK(combo->count() == 2);
 	combo->setCurrentIndex(1); // Vermelho -> tema_vermelho
-	engine.tick(1.0f / 60.0f);
-	CHECK(std::get<std::string>(engine.snapshot()->controls.at("tema")) == "tema_vermelho");
+	engine->tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine->snapshot()->controls.at("tema")) == "tema_vermelho");
 
 	// External update via apply_external_value must NOT echo back to Engine
-	CHECK(engine.set_control("tema", std::string("tema_azul"), ChangeOrigin::WebSocket).is_ok());
-	engine.tick(1.0f / 60.0f);
+	CHECK(engine->set_control("tema", std::string("tema_azul"), ChangeOrigin::WebSocket).is_ok());
+	engine->tick(1.0f / 60.0f);
 	b_tema->apply_external_value(std::string("tema_azul"));
 	CHECK(combo->currentIndex() == 0);
 
@@ -150,13 +150,13 @@ TEST_CASE("ControlFactory builds template/ panel and syncs without echo")
 	edit->setText(QStringLiteral("Temp"));
 	emit edit->textEdited(QStringLiteral("Temp"));
 	// Immediately after textEdited, Engine still has old value
-	engine.tick(1.0f / 60.0f);
-	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")).empty());
+	engine->tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine->snapshot()->controls.at("linha1")).empty());
 
 	// Wait past 75ms debounce
 	process_events_for_ms(110);
-	engine.tick(1.0f / 60.0f);
-	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")) == "Temp");
+	engine->tick(1.0f / 60.0f);
+	CHECK(std::get<std::string>(engine->snapshot()->controls.at("linha1")) == "Temp");
 
 	// External color update
 	auto *color_btn = qobject_cast<QPushButton *>(b_cor->widget);
@@ -167,10 +167,10 @@ TEST_CASE("ControlFactory builds template/ panel and syncs without echo")
 
 TEST_CASE("ControlFactory supports all 8 control types, submitAction, multiline, slider, and unknown fallback")
 {
-	Engine engine;
-	CHECK(engine.load_template(repo_template_dir()).is_ok());
-	engine.wait_for_pending_loads();
-	engine.tick(1.0f / 60.0f);
+	auto engine = std::make_shared<Engine>();
+	CHECK(engine->load_template(repo_template_dir()).is_ok());
+	engine->wait_for_pending_loads();
+	engine->tick(1.0f / 60.0f);
 
 	PanelDef custom_panel;
 	custom_panel.title = "All Controls";
@@ -244,10 +244,10 @@ TEST_CASE("ControlFactory supports all 8 control types, submitAction, multiline,
 	line_edit->setText(QStringLiteral("Instant Enter"));
 	emit line_edit->textEdited(QStringLiteral("Instant Enter"));
 	emit line_edit->returnPressed();
-	engine.tick(1.0f / 60.0f);
+	engine->tick(1.0f / 60.0f);
 
-	CHECK(std::get<std::string>(engine.snapshot()->controls.at("linha1")) == "Instant Enter");
-	CHECK(!engine.snapshot()->active_clips.empty());
+	CHECK(std::get<std::string>(engine->snapshot()->controls.at("linha1")) == "Instant Enter");
+	CHECK(!engine->snapshot()->active_clips.empty());
 
 	// Multiline maxLength truncation check
 	const auto *b_multi = find_binding(built.bindings, "linha2");
@@ -266,4 +266,11 @@ TEST_CASE("ControlFactory supports all 8 control types, submitAction, multiline,
 	CHECK(spin->suffix() == QStringLiteral(" px"));
 	b_num->apply_external_value(80.0);
 	CHECK(spin->value() == doctest::Approx(80.0));
+
+	// Destroying Engine while widgets still exist must remain safe (weak_ptr guard)
+	engine.reset();
+	line_edit->setText(QStringLiteral("After Destroy"));
+	emit line_edit->textEdited(QStringLiteral("After Destroy"));
+	process_events_for_ms(100);
+	spin->setValue(50.0);
 }

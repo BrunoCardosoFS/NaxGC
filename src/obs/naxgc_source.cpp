@@ -18,6 +18,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "naxgc_source.hpp"
 
+#include <atomic>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -32,6 +33,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "obs/hotkeys.hpp"
 #include "obs/settings.hpp"
 #include "obs/source_registry.hpp"
+#include "render/rasterizer_svg.hpp"
+#include "render/rasterizer_text.hpp"
 #include "render/renderer.hpp"
 
 namespace naxgc {
@@ -99,6 +102,8 @@ struct SourceSharedState {
 	std::string status_text{"No template folder selected."};
 	enum obs_text_info_type status_info_type { OBS_TEXT_INFO_NORMAL };
 	std::string last_evaluated_path;
+	std::atomic<bool> persist_sync_scheduled{false};
+	std::atomic<bool> status_sync_scheduled{false};
 
 	~SourceSharedState()
 	{
@@ -109,14 +114,18 @@ struct SourceSharedState {
 	}
 };
 
-struct HotkeySyncTask {
+struct UiSyncTask {
 	std::weak_ptr<SourceSharedState> state;
 	std::shared_ptr<const LoadedTemplate> tpl;
+	bool sync_hotkeys{false};
+	bool register_fonts{false};
+	bool sync_status{false};
+	bool sync_persisted{false};
 };
 
-void run_hotkey_sync_on_ui(void *param)
+void run_ui_sync_task(void *param)
 {
-	std::unique_ptr<HotkeySyncTask> task(static_cast<HotkeySyncTask *>(param));
+	std::unique_ptr<UiSyncTask> task(static_cast<UiSyncTask *>(param));
 	if (!task) {
 		return;
 	}
@@ -125,38 +134,65 @@ void run_hotkey_sync_on_ui(void *param)
 		if (!shared) {
 			return;
 		}
+
+		std::string status_copy;
+		PersistedControlsByTemplate map_copy;
+		bool do_status = task->sync_status;
+		bool do_persisted = task->sync_persisted;
 		{
 			std::lock_guard<std::mutex> lock(shared->mutex);
 			if (shared->destroyed) {
 				return;
 			}
+			if (shared->status_sync_scheduled.exchange(false, std::memory_order_acq_rel)) {
+				do_status = true;
+			}
+			if (shared->persist_sync_scheduled.exchange(false, std::memory_order_acq_rel)) {
+				do_persisted = true;
+			}
+			if (do_status) {
+				status_copy = shared->status_text;
+			}
+			if (do_persisted) {
+				map_copy = shared->persisted_controls;
+			}
 		}
-		obs_source_t *src = shared->weak_source ? obs_weak_source_get_source(shared->weak_source) : nullptr;
-		if (!src) {
-			return;
-		}
-		const Manifest *manifest = task->tpl ? &task->tpl->manifest : nullptr;
-		shared->hotkeys.sync_from_manifest(src, manifest, shared->engine);
-		obs_source_release(src);
-	} catch (const std::exception &ex) {
-		blog(LOG_ERROR, "[NaxGC] Exception syncing hotkeys on UI thread: %s", ex.what());
-	} catch (...) {
-		blog(LOG_ERROR, "[NaxGC] Unknown exception syncing hotkeys on UI thread");
-	}
-}
 
-void write_persisted_to_source_settings(SourceSharedState &shared, const PersistedControlsByTemplate &map)
-{
-	obs_source_t *src = shared.weak_source ? obs_weak_source_get_source(shared.weak_source) : nullptr;
-	if (!src) {
-		return;
+		if (task->register_fonts && task->tpl) {
+			TextRasterizer::register_fonts_on_ui(*task->tpl);
+		}
+
+		if (do_status || do_persisted || task->sync_hotkeys) {
+			obs_source_t *src =
+				shared->weak_source ? obs_weak_source_get_source(shared->weak_source) : nullptr;
+			if (!src) {
+				return;
+			}
+
+			if (do_status || do_persisted) {
+				obs_data_t *settings = obs_source_get_settings(src);
+				if (settings) {
+					if (do_status) {
+						obs_data_set_string(settings, "template_status", status_copy.c_str());
+					}
+					if (do_persisted) {
+						save_persisted_controls(settings, map_copy);
+					}
+					obs_data_release(settings);
+				}
+			}
+
+			if (task->sync_hotkeys) {
+				const Manifest *manifest = task->tpl ? &task->tpl->manifest : nullptr;
+				shared->hotkeys.sync_from_manifest(src, manifest, shared->engine);
+			}
+			obs_source_release(src);
+		}
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in UI sync task: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in UI sync task");
 	}
-	obs_data_t *settings = obs_source_get_settings(src);
-	if (settings) {
-		save_persisted_controls(settings, map);
-		obs_data_release(settings);
-	}
-	obs_source_release(src);
 }
 
 class SourceEngineSink final : public EventSink {
@@ -198,8 +234,6 @@ private:
 		const auto tpl = shared_->engine ? shared_->engine->active_template() : nullptr;
 		const auto snap = shared_->engine ? shared_->engine->snapshot() : nullptr;
 
-		PersistedControlsByTemplate map_copy;
-		std::string status_copy;
 		{
 			std::lock_guard<std::mutex> lock(shared_->mutex);
 			if (shared_->destroyed) {
@@ -212,25 +246,14 @@ private:
 			}
 			if (snap && !ev.template_id.empty()) {
 				shared_->persisted_controls[ev.template_id] = snap->controls;
+				shared_->persist_sync_scheduled.store(true, std::memory_order_relaxed);
 			}
-			map_copy = shared_->persisted_controls;
-			status_copy = shared_->status_text;
+			shared_->status_sync_scheduled.store(true, std::memory_order_relaxed);
 		}
 
 		if (shared_->registry_record) {
 			SourceRegistry::instance().update_diagnostics(shared_->registry_record->instance_id, {},
 								      ev.warnings);
-		}
-
-		obs_source_t *src = shared_->weak_source ? obs_weak_source_get_source(shared_->weak_source) : nullptr;
-		if (src) {
-			obs_data_t *settings = obs_source_get_settings(src);
-			if (settings) {
-				obs_data_set_string(settings, "template_status", status_copy.c_str());
-				save_persisted_controls(settings, map_copy);
-				obs_data_release(settings);
-			}
-			obs_source_release(src);
 		}
 
 		if (tpl) {
@@ -240,8 +263,8 @@ private:
 			     m.animations.size());
 		}
 
-		auto *task = new HotkeySyncTask{shared_, tpl};
-		obs_queue_task(OBS_TASK_UI, &run_hotkey_sync_on_ui, task, false);
+		auto *task = new UiSyncTask{shared_, tpl, true, true, true, true};
+		obs_queue_task(OBS_TASK_UI, &run_ui_sync_task, task, false);
 	}
 
 	void handle_template_error(const TemplateErrorEvent &ev)
@@ -258,7 +281,7 @@ private:
 			     fallback->manifest.meta.id.c_str());
 		}
 
-		std::string status_copy;
+		bool need_task = false;
 		{
 			std::lock_guard<std::mutex> lock(shared_->mutex);
 			if (shared_->destroyed) {
@@ -266,7 +289,7 @@ private:
 			}
 			shared_->status_text = summary.text;
 			shared_->status_info_type = summary.info_type;
-			status_copy = shared_->status_text;
+			need_task = !shared_->status_sync_scheduled.exchange(true, std::memory_order_acq_rel);
 		}
 
 		if (shared_->registry_record) {
@@ -274,14 +297,9 @@ private:
 								      {});
 		}
 
-		obs_source_t *src = shared_->weak_source ? obs_weak_source_get_source(shared_->weak_source) : nullptr;
-		if (src) {
-			obs_data_t *settings = obs_source_get_settings(src);
-			if (settings) {
-				obs_data_set_string(settings, "template_status", status_copy.c_str());
-				obs_data_release(settings);
-			}
-			obs_source_release(src);
+		if (need_task) {
+			auto *task = new UiSyncTask{shared_, nullptr, false, false, true, false};
+			obs_queue_task(OBS_TASK_UI, &run_ui_sync_task, task, false);
 		}
 	}
 
@@ -295,17 +313,20 @@ private:
 			return;
 		}
 
-		PersistedControlsByTemplate map_copy;
+		bool schedule_sync = false;
 		{
 			std::lock_guard<std::mutex> lock(shared_->mutex);
 			if (shared_->destroyed) {
 				return;
 			}
 			shared_->persisted_controls[tpl->manifest.meta.id][ev.key] = ev.value;
-			map_copy = shared_->persisted_controls;
+			schedule_sync = !shared_->persist_sync_scheduled.exchange(true, std::memory_order_acq_rel);
 		}
 
-		write_persisted_to_source_settings(*shared_, map_copy);
+		if (schedule_sync) {
+			auto *task = new UiSyncTask{shared_, nullptr, false, false, false, true};
+			obs_queue_task(OBS_TASK_UI, &run_ui_sync_task, task, false);
+		}
 	}
 
 	std::shared_ptr<SourceSharedState> shared_;
@@ -316,10 +337,10 @@ private:
 struct NaxgcSource {
 	obs_source_t *source{nullptr};
 
-	uint32_t width{kDefaultWidth};
-	uint32_t height{kDefaultHeight};
+	std::atomic<uint32_t> width{kDefaultWidth};
+	std::atomic<uint32_t> height{kDefaultHeight};
 	std::string template_path;
-	bool reset_on_show{false};
+	std::atomic<bool> reset_on_show{false};
 
 	std::shared_ptr<SourceSharedState> shared;
 	std::unique_ptr<SourceEngineSink> event_sink;
@@ -335,13 +356,20 @@ struct NaxgcSource {
 
 static void on_source_renamed(void *data, calldata_t *cd)
 {
-	auto *context = static_cast<NaxgcSource *>(data);
-	if (!context || !context->shared || !context->shared->registry_record) {
-		return;
-	}
-	const char *new_name = nullptr;
-	if (calldata_get_string(cd, "new_name", &new_name) && new_name) {
-		SourceRegistry::instance().update_name(context->shared->registry_record->instance_id, new_name);
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
+		if (!context || !context->shared || !context->shared->registry_record) {
+			return;
+		}
+		const char *new_name = nullptr;
+		if (calldata_get_string(cd, "new_name", &new_name) && new_name) {
+			SourceRegistry::instance().update_name(context->shared->registry_record->instance_id,
+							       new_name);
+		}
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in on_source_renamed: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in on_source_renamed");
 	}
 }
 
@@ -411,215 +439,246 @@ static bool on_template_path_modified(void *priv, obs_properties_t *props, obs_p
 
 static obs_properties_t *naxgc_source_get_properties(void *data)
 {
-	auto *context = static_cast<NaxgcSource *>(data);
 	obs_properties_t *props = obs_properties_create();
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
 
-	obs_property_t *path_prop = obs_properties_add_path(props, "template_path", "Template Folder",
-							    OBS_PATH_DIRECTORY, nullptr, nullptr);
-	obs_property_set_modified_callback2(path_prop, on_template_path_modified, context);
+		obs_property_t *path_prop = obs_properties_add_path(props, "template_path", "Template Folder",
+								    OBS_PATH_DIRECTORY, nullptr, nullptr);
+		obs_property_set_modified_callback2(path_prop, on_template_path_modified, context);
 
-	obs_property_t *status_prop =
-		obs_properties_add_text(props, "template_status", "Template Status", OBS_TEXT_INFO);
-	obs_property_text_set_info_word_wrap(status_prop, true);
-	if (context && context->shared) {
-		std::lock_guard<std::mutex> lock(context->shared->mutex);
-		obs_property_text_set_info_type(status_prop, context->shared->status_info_type);
+		obs_property_t *status_prop =
+			obs_properties_add_text(props, "template_status", "Template Status", OBS_TEXT_INFO);
+		obs_property_text_set_info_word_wrap(status_prop, true);
+		if (context && context->shared) {
+			std::lock_guard<std::mutex> lock(context->shared->mutex);
+			obs_property_text_set_info_type(status_prop, context->shared->status_info_type);
+		}
+
+		obs_properties_add_int(props, "width", "Width", 100, 7680, 1);
+		obs_properties_add_int(props, "height", "Height", 100, 4320, 1);
+		obs_properties_add_bool(props, "reset_on_show", "Reset animation on show");
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in get_properties: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in get_properties");
 	}
-
-	obs_properties_add_int(props, "width", "Width", 100, 7680, 1);
-	obs_properties_add_int(props, "height", "Height", 100, 4320, 1);
-	obs_properties_add_bool(props, "reset_on_show", "Reset animation on show");
-
 	return props;
 }
 
 static void naxgc_source_update(void *data, obs_data_t *settings)
 {
-	auto *context = static_cast<NaxgcSource *>(data);
-	if (!context || !settings || !context->shared || !context->shared->engine) {
-		return;
-	}
-
-	const char *path = obs_data_get_string(settings, "template_path");
-	const std::string new_path = path ? path : "";
-	context->template_path = new_path;
-
-	const auto w = static_cast<uint32_t>(obs_data_get_int(settings, "width"));
-	const auto h = static_cast<uint32_t>(obs_data_get_int(settings, "height"));
-	context->width = (w > 0) ? w : kDefaultWidth;
-	context->height = (h > 0) ? h : kDefaultHeight;
-	context->reset_on_show = obs_data_get_bool(settings, "reset_on_show");
-
-	if (context->shared->registry_record) {
-		SourceRegistry::instance().update_template_path(context->shared->registry_record->instance_id,
-								new_path);
-	}
-
-	bool path_changed = false;
-	PersistedControlsByTemplate persisted_copy;
-	{
-		std::lock_guard<std::mutex> lock(context->shared->mutex);
-		if (new_path.empty()) {
-			path_changed = !context->shared->last_evaluated_path.empty();
-			context->shared->last_evaluated_path.clear();
-			context->shared->status_text = "No template folder selected.";
-			context->shared->status_info_type = OBS_TEXT_INFO_NORMAL;
-		} else if (new_path != context->shared->last_evaluated_path) {
-			path_changed = true;
-			context->shared->last_evaluated_path = new_path;
-			context->shared->status_text = "Loading template...";
-			context->shared->status_info_type = OBS_TEXT_INFO_NORMAL;
-			persisted_copy = context->shared->persisted_controls;
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
+		if (!context || !settings || !context->shared || !context->shared->engine) {
+			return;
 		}
-	}
 
-	if (new_path.empty()) {
-		obs_data_set_string(settings, "template_status", "No template folder selected.");
-		if (path_changed) {
-			context->shared->engine->clear_template();
-			context->shared->hotkeys.clear();
-		}
+		const char *path = obs_data_get_string(settings, "template_path");
+		const std::string new_path = path ? path : "";
+		context->template_path = new_path;
+
+		const auto w = static_cast<uint32_t>(obs_data_get_int(settings, "width"));
+		const auto h = static_cast<uint32_t>(obs_data_get_int(settings, "height"));
+		const uint32_t new_w = (w > 0) ? w : kDefaultWidth;
+		const uint32_t new_h = (h > 0) ? h : kDefaultHeight;
+		const bool new_reset = obs_data_get_bool(settings, "reset_on_show");
+		context->width.store(new_w, std::memory_order_relaxed);
+		context->height.store(new_h, std::memory_order_relaxed);
+		context->reset_on_show.store(new_reset, std::memory_order_relaxed);
+
 		if (context->shared->registry_record) {
-			SourceRegistry::instance().update_diagnostics(context->shared->registry_record->instance_id, {},
-								      {});
+			SourceRegistry::instance().update_template_path(context->shared->registry_record->instance_id,
+									new_path);
 		}
-	} else if (path_changed) {
-		obs_data_set_string(settings, "template_status", "Loading template...");
-		try {
+
+		bool path_changed = false;
+		PersistedControlsByTemplate persisted_copy;
+		{
+			std::lock_guard<std::mutex> lock(context->shared->mutex);
+			if (new_path.empty()) {
+				path_changed = !context->shared->last_evaluated_path.empty();
+				context->shared->last_evaluated_path.clear();
+				context->shared->status_text = "No template folder selected.";
+				context->shared->status_info_type = OBS_TEXT_INFO_NORMAL;
+			} else if (new_path != context->shared->last_evaluated_path) {
+				path_changed = true;
+				context->shared->last_evaluated_path = new_path;
+				context->shared->status_text = "Loading template...";
+				context->shared->status_info_type = OBS_TEXT_INFO_NORMAL;
+				persisted_copy = context->shared->persisted_controls;
+			}
+		}
+
+		if (new_path.empty()) {
+			obs_data_set_string(settings, "template_status", "No template folder selected.");
+			if (path_changed) {
+				context->shared->engine->clear_template();
+				context->shared->hotkeys.clear();
+			}
+			if (context->shared->registry_record) {
+				SourceRegistry::instance().update_diagnostics(
+					context->shared->registry_record->instance_id, {}, {});
+			}
+		} else if (path_changed) {
+			obs_data_set_string(settings, "template_status", "Loading template...");
 			const std::filesystem::path fs_path = std::filesystem::u8path(new_path.begin(), new_path.end());
 			context->shared->engine->load_template(fs_path, std::move(persisted_copy), false);
-		} catch (const std::exception &ex) {
-			const std::string msg =
-				std::string("NXG-E003: unexpected error loading template: ") + ex.what();
-			blog(LOG_ERROR, "[NaxGC] %s", msg.c_str());
-			std::lock_guard<std::mutex> lock(context->shared->mutex);
-			context->shared->status_text = msg;
-			context->shared->status_info_type = OBS_TEXT_INFO_ERROR;
-			obs_data_set_string(settings, "template_status", msg.c_str());
-		} catch (...) {
-			const std::string msg = "NXG-E003: unexpected unknown error loading template";
-			blog(LOG_ERROR, "[NaxGC] %s", msg.c_str());
-			std::lock_guard<std::mutex> lock(context->shared->mutex);
-			context->shared->status_text = msg;
-			context->shared->status_info_type = OBS_TEXT_INFO_ERROR;
-			obs_data_set_string(settings, "template_status", msg.c_str());
 		}
-	}
 
-	blog(LOG_INFO, "[NaxGC] Source updated: %ux%u, template='%s', reset_on_show=%s", context->width,
-	     context->height, context->template_path.c_str(), context->reset_on_show ? "true" : "false");
+		blog(LOG_INFO, "[NaxGC] Source updated: %ux%u, template='%s', reset_on_show=%s", new_w, new_h,
+		     context->template_path.c_str(), new_reset ? "true" : "false");
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in source update: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in source update");
+	}
 }
 
 static void naxgc_source_save(void *data, obs_data_t *settings)
 {
-	auto *context = static_cast<NaxgcSource *>(data);
-	if (!context || !settings || !context->shared) {
-		return;
-	}
-
-	PersistedControlsByTemplate map_copy;
-	const auto tpl = context->shared->engine ? context->shared->engine->active_template() : nullptr;
-	const auto snap = context->shared->engine ? context->shared->engine->snapshot() : nullptr;
-	{
-		std::lock_guard<std::mutex> lock(context->shared->mutex);
-		if (tpl && snap && !tpl->manifest.meta.id.empty()) {
-			context->shared->persisted_controls[tpl->manifest.meta.id] = snap->controls;
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
+		if (!context || !settings || !context->shared) {
+			return;
 		}
-		map_copy = context->shared->persisted_controls;
+
+		PersistedControlsByTemplate map_copy;
+		const auto tpl = context->shared->engine ? context->shared->engine->active_template() : nullptr;
+		const auto snap = context->shared->engine ? context->shared->engine->snapshot() : nullptr;
+		{
+			std::lock_guard<std::mutex> lock(context->shared->mutex);
+			if (tpl && snap && !tpl->manifest.meta.id.empty()) {
+				context->shared->persisted_controls[tpl->manifest.meta.id] = snap->controls;
+			}
+			map_copy = context->shared->persisted_controls;
+		}
+		save_persisted_controls(settings, map_copy);
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in source save: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in source save");
 	}
-	save_persisted_controls(settings, map_copy);
 }
 
 static void *naxgc_source_create(obs_data_t *settings, obs_source_t *source)
 {
-	auto context = std::make_unique<NaxgcSource>(source);
+	try {
+		auto context = std::make_unique<NaxgcSource>(source);
 
-	{
-		std::lock_guard<std::mutex> lock(context->shared->mutex);
-		context->shared->persisted_controls = load_persisted_controls(settings);
+		{
+			std::lock_guard<std::mutex> lock(context->shared->mutex);
+			context->shared->persisted_controls = load_persisted_controls(settings);
+		}
+
+		NaxgcSource *raw_ctx = context.get();
+		context->shared->engine->set_template_prepare_hook(
+			[](const LoadedTemplate &tpl) -> std::shared_ptr<void> {
+				return SvgRasterizer::prepare(tpl);
+			});
+		context->shared->engine->set_template_applied_hook(
+			[raw_ctx](std::shared_ptr<const LoadedTemplate> tpl, std::shared_ptr<void> prepared,
+				  Scene &scene) {
+				if (tpl) {
+					auto prepared_svg = std::static_pointer_cast<PreparedSvgData>(prepared);
+					raw_ctx->renderer.set_template(std::move(tpl), scene, std::move(prepared_svg));
+				} else {
+					raw_ctx->renderer.clear();
+				}
+			});
+		context->shared->engine->subscribe(context->event_sink.get());
+
+		const char *path = settings ? obs_data_get_string(settings, "template_path") : "";
+		context->shared->registry_record =
+			SourceRegistry::instance().register_source(source, context->shared->engine, path ? path : "");
+
+		if (signal_handler_t *sh = obs_source_get_signal_handler(source)) {
+			signal_handler_connect(sh, "rename", &on_source_renamed, raw_ctx);
+		}
+
+		naxgc_source_update(raw_ctx, settings);
+
+		blog(LOG_INFO, "[NaxGC] Source created successfully");
+		return context.release();
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in source create: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in source create");
 	}
-
-	NaxgcSource *raw_ctx = context.get();
-	context->shared->engine->set_template_applied_hook(
-		[raw_ctx](std::shared_ptr<const LoadedTemplate> tpl, Scene &scene) {
-			if (tpl) {
-				raw_ctx->renderer.set_template(std::move(tpl), scene);
-			} else {
-				raw_ctx->renderer.clear();
-			}
-		});
-	context->shared->engine->subscribe(context->event_sink.get());
-
-	const char *path = settings ? obs_data_get_string(settings, "template_path") : "";
-	context->shared->registry_record =
-		SourceRegistry::instance().register_source(source, context->shared->engine, path ? path : "");
-
-	if (signal_handler_t *sh = obs_source_get_signal_handler(source)) {
-		signal_handler_connect(sh, "rename", &on_source_renamed, raw_ctx);
-	}
-
-	naxgc_source_update(raw_ctx, settings);
-
-	blog(LOG_INFO, "[NaxGC] Source created successfully");
-	return context.release();
+	return nullptr;
 }
 
 static void naxgc_source_destroy(void *data)
 {
-	auto *context = static_cast<NaxgcSource *>(data);
-	if (!context) {
-		return;
-	}
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
+		if (!context) {
+			return;
+		}
 
-	if (context->source) {
-		if (signal_handler_t *sh = obs_source_get_signal_handler(context->source)) {
-			signal_handler_disconnect(sh, "rename", &on_source_renamed, context);
+		if (context->source) {
+			if (signal_handler_t *sh = obs_source_get_signal_handler(context->source)) {
+				signal_handler_disconnect(sh, "rename", &on_source_renamed, context);
+			}
 		}
-	}
 
-	if (context->shared) {
-		{
-			std::lock_guard<std::mutex> lock(context->shared->mutex);
-			context->shared->destroyed = true;
+		if (context->shared) {
+			{
+				std::lock_guard<std::mutex> lock(context->shared->mutex);
+				context->shared->destroyed = true;
+			}
+			if (context->shared->registry_record) {
+				SourceRegistry::instance().unregister_source(
+					context->shared->registry_record->instance_id);
+				context->shared->registry_record.reset();
+			}
+			if (context->shared->engine) {
+				context->shared->engine->set_template_prepare_hook(nullptr);
+				context->shared->engine->set_template_applied_hook(nullptr);
+				context->shared->engine->unsubscribe(context->event_sink.get());
+				context->shared->engine.reset();
+			}
+			context->shared->hotkeys.clear();
 		}
-		if (context->shared->registry_record) {
-			SourceRegistry::instance().unregister_source(context->shared->registry_record->instance_id);
-			context->shared->registry_record.reset();
-		}
-		if (context->shared->engine) {
-			context->shared->engine->unsubscribe(context->event_sink.get());
-			context->shared->engine.reset();
-		}
-		context->shared->hotkeys.clear();
-	}
 
-	context->renderer.clear();
-	blog(LOG_INFO, "[NaxGC] Source destroyed");
-	delete context;
+		context->renderer.clear();
+		blog(LOG_INFO, "[NaxGC] Source destroyed");
+		delete context;
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in source destroy: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in source destroy");
+	}
 }
 
 static uint32_t naxgc_source_get_width(void *data)
 {
 	auto *context = static_cast<NaxgcSource *>(data);
-	return context ? context->width : kDefaultWidth;
+	return context ? context->width.load(std::memory_order_relaxed) : kDefaultWidth;
 }
 
 static uint32_t naxgc_source_get_height(void *data)
 {
 	auto *context = static_cast<NaxgcSource *>(data);
-	return context ? context->height : kDefaultHeight;
+	return context ? context->height.load(std::memory_order_relaxed) : kDefaultHeight;
 }
 
 static void naxgc_source_show(void *data)
 {
-	auto *context = static_cast<NaxgcSource *>(data);
-	if (!context || !context->shared || !context->shared->engine) {
-		return;
-	}
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
+		if (!context || !context->shared || !context->shared->engine) {
+			return;
+		}
 
-	if (context->reset_on_show) {
-		context->shared->engine->request_reset_on_show();
-		blog(LOG_INFO, "[NaxGC] Source shown (reset_on_show requested)");
+		if (context->reset_on_show.load(std::memory_order_relaxed)) {
+			context->shared->engine->request_reset_on_show();
+			blog(LOG_INFO, "[NaxGC] Source shown (reset_on_show requested)");
+		}
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in source show: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in source show");
 	}
 }
 
@@ -630,23 +689,37 @@ static void naxgc_source_hide(void *data)
 
 static void naxgc_source_video_tick(void *data, float seconds)
 {
-	auto *context = static_cast<NaxgcSource *>(data);
-	if (!context || !context->shared || !context->shared->engine) {
-		return;
-	}
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
+		if (!context || !context->shared || !context->shared->engine) {
+			return;
+		}
 
-	context->shared->engine->tick(seconds);
+		context->shared->engine->tick(seconds);
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in video_tick: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in video_tick");
+	}
 }
 
 static void naxgc_source_video_render(void *data, gs_effect_t *effect)
 {
 	UNUSED_PARAMETER(effect);
-	auto *context = static_cast<NaxgcSource *>(data);
-	if (!context || !context->shared || !context->shared->engine) {
-		return;
-	}
+	try {
+		auto *context = static_cast<NaxgcSource *>(data);
+		if (!context || !context->shared || !context->shared->engine) {
+			return;
+		}
 
-	context->renderer.render(context->shared->engine->scene(), context->width, context->height);
+		context->renderer.render(context->shared->engine->scene(),
+					 context->width.load(std::memory_order_relaxed),
+					 context->height.load(std::memory_order_relaxed));
+	} catch (const std::exception &ex) {
+		blog(LOG_ERROR, "[NaxGC] Exception in video_render: %s", ex.what());
+	} catch (...) {
+		blog(LOG_ERROR, "[NaxGC] Unknown exception in video_render");
+	}
 }
 
 static struct obs_source_info init_source_info()

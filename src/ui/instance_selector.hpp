@@ -50,7 +50,7 @@ public:
 	void on_source_template_path_changed(uint64_t instance_id, const std::string &new_path) override;
 
 private:
-	void schedule_refresh(uint64_t preferred_id = 0);
+	void schedule_refresh(uint64_t preferred_id = 0, uint64_t fallback_if_empty = 0);
 	void rebuild_combo(uint64_t preferred_id);
 
 	QComboBox *combo_{nullptr};

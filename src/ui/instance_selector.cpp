@@ -67,35 +67,38 @@ void InstanceSelector::refresh()
 
 void InstanceSelector::on_source_added(uint64_t instance_id)
 {
-	schedule_refresh(current_instance_id() == 0 ? instance_id : 0);
+	schedule_refresh(0, instance_id);
 }
 
 void InstanceSelector::on_source_removed(uint64_t instance_id)
 {
 	(void)instance_id;
-	schedule_refresh(0);
+	schedule_refresh(0, 0);
 }
 
 void InstanceSelector::on_source_renamed(uint64_t instance_id, const std::string &new_name)
 {
 	(void)instance_id;
 	(void)new_name;
-	schedule_refresh(0);
+	schedule_refresh(0, 0);
 }
 
 void InstanceSelector::on_source_template_path_changed(uint64_t instance_id, const std::string &new_path)
 {
 	(void)instance_id;
 	(void)new_path;
-	schedule_refresh(0);
+	schedule_refresh(0, 0);
 }
 
-void InstanceSelector::schedule_refresh(uint64_t preferred_id)
+void InstanceSelector::schedule_refresh(uint64_t preferred_id, uint64_t fallback_if_empty)
 {
 	QMetaObject::invokeMethod(
 		this,
-		[this, preferred_id]() {
-			const uint64_t keep_id = (preferred_id != 0) ? preferred_id : current_instance_id();
+		[this, preferred_id, fallback_if_empty]() {
+			const uint64_t cur_id = current_instance_id();
+			const uint64_t keep_id = (preferred_id != 0)
+							 ? preferred_id
+							 : (cur_id != 0 ? cur_id : fallback_if_empty);
 			rebuild_combo(keep_id);
 		},
 		Qt::QueuedConnection);

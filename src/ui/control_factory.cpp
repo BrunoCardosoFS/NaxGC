@@ -164,9 +164,9 @@ private:
 	std::function<void()> on_submit_;
 };
 
-void build_text_control(const ControlDef &def, const std::optional<PropertyValue> &init_val, Engine &engine,
-			CollapsibleSection *section, std::vector<BoundControlWidget> &bindings,
-			QWidget *&prev_focusable)
+void build_text_control(const ControlDef &def, const std::optional<PropertyValue> &init_val,
+			std::weak_ptr<Engine> engine, CollapsibleSection *section,
+			std::vector<BoundControlWidget> &bindings, QWidget *&prev_focusable)
 {
 	QString initial_text;
 	if (init_val.has_value()) {
@@ -195,8 +195,10 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 		debounce->setSingleShot(true);
 		debounce->setInterval(kTextDebounceMs);
 
-		auto send_now = [edit, key, &engine]() {
-			engine.set_control(key, edit->text().toStdString(), ChangeOrigin::Ui);
+		auto send_now = [edit, key, engine]() {
+			if (auto eng = engine.lock()) {
+				eng->set_control(key, edit->text().toStdString(), ChangeOrigin::Ui);
+			}
 		};
 
 		auto flush_pending = [debounce, send_now]() {
@@ -209,13 +211,15 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 		QObject::connect(debounce, &QTimer::timeout, edit, send_now);
 		QObject::connect(edit, &QLineEdit::textEdited, edit, [debounce]() { debounce->start(); });
 		QObject::connect(edit, &QLineEdit::editingFinished, edit, flush_pending);
-		QObject::connect(edit, &QLineEdit::returnPressed, edit, [debounce, send_now, submit_action, &engine]() {
+		QObject::connect(edit, &QLineEdit::returnPressed, edit, [debounce, send_now, submit_action, engine]() {
 			if (debounce->isActive()) {
 				debounce->stop();
 			}
 			send_now();
 			if (submit_action.has_value() && !submit_action->empty()) {
-				engine.run_action(*submit_action, ChangeOrigin::Ui);
+				if (auto eng = engine.lock()) {
+					eng->run_action(*submit_action, ChangeOrigin::Ui);
+				}
 			}
 		});
 
@@ -232,6 +236,7 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 		bound.type = ControlType::Text;
 		bound.widget = edit;
 		bound.flush_pending = flush_pending;
+		bound.cancel_pending = [debounce]() { debounce->stop(); };
 		bound.apply_external_value = [edit, debounce](const PropertyValue &v) {
 			if (const auto *s = std::get_if<std::string>(&v)) {
 				debounce->stop();
@@ -263,8 +268,10 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 	debounce->setSingleShot(true);
 	debounce->setInterval(kTextDebounceMs);
 
-	auto send_now = [edit, key, &engine]() {
-		engine.set_control(key, edit->toPlainText().toStdString(), ChangeOrigin::Ui);
+	auto send_now = [edit, key, engine]() {
+		if (auto eng = engine.lock()) {
+			eng->set_control(key, edit->toPlainText().toStdString(), ChangeOrigin::Ui);
+		}
 	};
 	auto flush_pending = [debounce, send_now]() {
 		if (debounce->isActive()) {
@@ -292,9 +299,11 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 
 	auto *filter = new MultilineTextFilter(
 		flush_pending,
-		[submit_action, &engine]() {
+		[submit_action, engine]() {
 			if (submit_action.has_value() && !submit_action->empty()) {
-				engine.run_action(*submit_action, ChangeOrigin::Ui);
+				if (auto eng = engine.lock()) {
+					eng->run_action(*submit_action, ChangeOrigin::Ui);
+				}
 			}
 		},
 		edit);
@@ -313,6 +322,7 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 	bound.type = ControlType::Text;
 	bound.widget = edit;
 	bound.flush_pending = flush_pending;
+	bound.cancel_pending = [debounce]() { debounce->stop(); };
 	bound.apply_external_value = [edit, debounce](const PropertyValue &v) {
 		if (const auto *s = std::get_if<std::string>(&v)) {
 			debounce->stop();
@@ -326,9 +336,9 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 	bindings.push_back(std::move(bound));
 }
 
-void build_number_control(const ControlDef &def, const std::optional<PropertyValue> &init_val, Engine &engine,
-			  CollapsibleSection *section, std::vector<BoundControlWidget> &bindings,
-			  QWidget *&prev_focusable)
+void build_number_control(const ControlDef &def, const std::optional<PropertyValue> &init_val,
+			  std::weak_ptr<Engine> engine, CollapsibleSection *section,
+			  std::vector<BoundControlWidget> &bindings, QWidget *&prev_focusable)
 {
 	const double min_v = def.min.value_or(-1e9);
 	const double max_v = def.max.value_or(1e9);
@@ -382,22 +392,26 @@ void build_number_control(const ControlDef &def, const std::optional<PropertyVal
 
 		slider->setValue(value_to_tick(initial_num));
 
-		QObject::connect(slider, &QSlider::valueChanged, row, [spin, tick_to_value, key, &engine](int tick) {
+		QObject::connect(slider, &QSlider::valueChanged, row, [spin, tick_to_value, key, engine](int tick) {
 			const double val = tick_to_value(tick);
 			{
 				const QSignalBlocker blocker(spin);
 				spin->setValue(val);
 			}
-			engine.set_control(key, val, ChangeOrigin::Ui);
+			if (auto eng = engine.lock()) {
+				eng->set_control(key, val, ChangeOrigin::Ui);
+			}
 		});
 
 		QObject::connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), row,
-				 [slider, value_to_tick, key, &engine](double val) {
+				 [slider, value_to_tick, key, engine](double val) {
 					 {
 						 const QSignalBlocker blocker(slider);
 						 slider->setValue(value_to_tick(val));
 					 }
-					 engine.set_control(key, val, ChangeOrigin::Ui);
+					 if (auto eng = engine.lock()) {
+						 eng->set_control(key, val, ChangeOrigin::Ui);
+					 }
 				 });
 
 		h->addWidget(slider, 1);
@@ -405,7 +419,11 @@ void build_number_control(const ControlDef &def, const std::optional<PropertyVal
 		field_widget = row;
 	} else {
 		QObject::connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), spin,
-				 [key, &engine](double val) { engine.set_control(key, val, ChangeOrigin::Ui); });
+				 [key, engine](double val) {
+					 if (auto eng = engine.lock()) {
+						 eng->set_control(key, val, ChangeOrigin::Ui);
+					 }
+				 });
 	}
 
 	QWidget *cell = wrap_labeled_field(to_qstring(def.label), field_widget, section);
@@ -446,9 +464,9 @@ void build_number_control(const ControlDef &def, const std::optional<PropertyVal
 	bindings.push_back(std::move(bound));
 }
 
-void build_toggle_control(const ControlDef &def, const std::optional<PropertyValue> &init_val, Engine &engine,
-			  CollapsibleSection *section, std::vector<BoundControlWidget> &bindings,
-			  QWidget *&prev_focusable)
+void build_toggle_control(const ControlDef &def, const std::optional<PropertyValue> &init_val,
+			  std::weak_ptr<Engine> engine, CollapsibleSection *section,
+			  std::vector<BoundControlWidget> &bindings, QWidget *&prev_focusable)
 {
 	bool checked = false;
 	if (init_val.has_value()) {
@@ -465,8 +483,11 @@ void build_toggle_control(const ControlDef &def, const std::optional<PropertyVal
 	}
 
 	const std::string key = def.key;
-	QObject::connect(cb, &QCheckBox::toggled, cb,
-			 [key, &engine](bool val) { engine.set_control(key, val, ChangeOrigin::Ui); });
+	QObject::connect(cb, &QCheckBox::toggled, cb, [key, engine](bool val) {
+		if (auto eng = engine.lock()) {
+			eng->set_control(key, val, ChangeOrigin::Ui);
+		}
+	});
 
 	section->add_control_widget(cb, false);
 	if (prev_focusable) {
@@ -489,9 +510,9 @@ void build_toggle_control(const ControlDef &def, const std::optional<PropertyVal
 	bindings.push_back(std::move(bound));
 }
 
-void build_color_control(const ControlDef &def, const std::optional<PropertyValue> &init_val, Engine &engine,
-			 CollapsibleSection *section, std::vector<BoundControlWidget> &bindings,
-			 QWidget *&prev_focusable)
+void build_color_control(const ControlDef &def, const std::optional<PropertyValue> &init_val,
+			 std::weak_ptr<Engine> engine, CollapsibleSection *section,
+			 std::vector<BoundControlWidget> &bindings, QWidget *&prev_focusable)
 {
 	Color initial_color{255, 255, 255, 255};
 	if (init_val.has_value()) {
@@ -516,7 +537,7 @@ void build_color_control(const ControlDef &def, const std::optional<PropertyValu
 	const std::string key = def.key;
 	const QString dialog_title = def.label.empty() ? QStringLiteral("Select Color") : to_qstring(def.label);
 
-	QObject::connect(btn, &QPushButton::clicked, btn, [btn, current_color, dialog_title, key, &engine]() {
+	QObject::connect(btn, &QPushButton::clicked, btn, [btn, current_color, dialog_title, key, engine]() {
 		const QColor picked = QColorDialog::getColor(naxgc_to_qcolor(*current_color), btn, dialog_title,
 							     QColorDialog::ShowAlphaChannel);
 		if (!picked.isValid()) {
@@ -524,7 +545,9 @@ void build_color_control(const ControlDef &def, const std::optional<PropertyValu
 		}
 		*current_color = qcolor_to_naxgc(picked);
 		update_color_button_visual(btn, *current_color);
-		engine.set_control(key, *current_color, ChangeOrigin::Ui);
+		if (auto eng = engine.lock()) {
+			eng->set_control(key, *current_color, ChangeOrigin::Ui);
+		}
 	});
 
 	QWidget *cell = wrap_labeled_field(to_qstring(def.label), btn, section);
@@ -569,9 +592,9 @@ std::optional<PropertyValue> option_payload(const DropdownOptionDef &opt)
 	return std::nullopt;
 }
 
-void build_dropdown_control(const ControlDef &def, const std::optional<PropertyValue> &init_val, Engine &engine,
-			    CollapsibleSection *section, std::vector<BoundControlWidget> &bindings,
-			    QWidget *&prev_focusable)
+void build_dropdown_control(const ControlDef &def, const std::optional<PropertyValue> &init_val,
+			    std::weak_ptr<Engine> engine, CollapsibleSection *section,
+			    std::vector<BoundControlWidget> &bindings, QWidget *&prev_focusable)
 {
 	auto *combo = new QComboBox(section);
 	if (!def.tooltip.empty()) {
@@ -596,7 +619,7 @@ void build_dropdown_control(const ControlDef &def, const std::optional<PropertyV
 	const std::string key = def.key;
 	const std::vector<DropdownOptionDef> options = def.options;
 	QObject::connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), combo,
-			 [combo, key, options, &engine](int idx) {
+			 [combo, key, options, engine](int idx) {
 				 const QVariant data = combo->itemData(idx);
 				 if (!data.isValid()) {
 					 return;
@@ -607,7 +630,9 @@ void build_dropdown_control(const ControlDef &def, const std::optional<PropertyV
 				 }
 				 auto payload = option_payload(options[static_cast<std::size_t>(opt_idx)]);
 				 if (payload.has_value()) {
-					 engine.set_control(key, *payload, ChangeOrigin::Ui);
+					 if (auto eng = engine.lock()) {
+						 eng->set_control(key, *payload, ChangeOrigin::Ui);
+					 }
 				 }
 			 });
 
@@ -638,7 +663,8 @@ void build_dropdown_control(const ControlDef &def, const std::optional<PropertyV
 	bindings.push_back(std::move(bound));
 }
 
-void build_button_control(const ControlDef &def, Engine &engine, CollapsibleSection *section, QWidget *&prev_focusable)
+void build_button_control(const ControlDef &def, std::weak_ptr<Engine> engine, CollapsibleSection *section,
+			  QWidget *&prev_focusable)
 {
 	const QString label = def.label.empty() ? to_qstring(def.action) : to_qstring(def.label);
 	auto *btn = new QPushButton(label, section);
@@ -661,8 +687,11 @@ void build_button_control(const ControlDef &def, Engine &engine, CollapsibleSect
 	}
 
 	const std::string action = def.action;
-	QObject::connect(btn, &QPushButton::clicked, btn,
-			 [action, &engine]() { engine.run_action(action, ChangeOrigin::Ui); });
+	QObject::connect(btn, &QPushButton::clicked, btn, [action, engine]() {
+		if (auto eng = engine.lock()) {
+			eng->run_action(action, ChangeOrigin::Ui);
+		}
+	});
 
 	section->add_control_widget(btn, false);
 	if (prev_focusable) {
@@ -691,8 +720,9 @@ void build_separator_control(CollapsibleSection *section)
 
 } // namespace
 
-PanelBuildResult build_panel_ui(const PanelDef &panel, const ControlValueMap &initial_values, Engine &engine,
-				QWidget *parent, std::function<void(const std::string &)> on_warning)
+PanelBuildResult build_panel_ui(const PanelDef &panel, const ControlValueMap &initial_values,
+				std::weak_ptr<Engine> engine, QWidget *parent,
+				std::function<void(const std::string &)> on_warning)
 {
 	PanelBuildResult result;
 	result.container = new QWidget(parent);

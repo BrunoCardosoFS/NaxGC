@@ -35,6 +35,7 @@ struct LayerTextureSlot {
 	uint32_t height{0};
 	Rect2D canvas_rect{};
 	bool has_content{false};
+	bool is_dynamic{false};
 };
 
 class TextureCache {
@@ -62,7 +63,7 @@ public:
 	 * Uploads or updates the texture for `layer_index`.
 	 * Must be called while already inside the OBS graphics context (`video_render` or `obs_enter_graphics`).
 	 */
-	void upload_in_graphics(std::size_t layer_index, const RasterizedBitmap &bmp);
+	void upload_in_graphics(std::size_t layer_index, const RasterizedBitmap &bmp, bool dynamic = true);
 
 	/**
 	 * Uploads or updates the optional implicit static background texture.
@@ -76,7 +77,7 @@ public:
 	std::size_t size() const noexcept { return slots_.size(); }
 
 private:
-	static void upload_to_slot_in_graphics(LayerTextureSlot &slot, const RasterizedBitmap &bmp);
+	static void upload_to_slot_in_graphics(LayerTextureSlot &slot, const RasterizedBitmap &bmp, bool dynamic);
 
 	std::vector<LayerTextureSlot> slots_;
 	LayerTextureSlot implicit_background_{};

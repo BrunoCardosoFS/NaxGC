@@ -19,6 +19,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -26,7 +28,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "core/manifest/manifest_validator.hpp"
 #include "core/scene/scene.hpp"
+#include "core/util/color.hpp"
 #include "core/util/mat2d.hpp"
+
+namespace lunasvg {
+class Document;
+}
 
 namespace naxgc {
 
@@ -42,10 +49,50 @@ struct RasterizedBitmap {
 	bool empty() const noexcept { return width == 0 || height == 0 || bgra_premultiplied.empty(); }
 };
 
+struct CachedLayerSvgDoc {
+	std::unique_ptr<lunasvg::Document> doc;
+	std::string isolated_svg;
+	bool is_direct_shape{false};
+	std::string orig_fill;
+	std::string orig_stroke;
+	std::string orig_stroke_width;
+	bool has_applied_overrides{false};
+	std::optional<Color> last_fill;
+	std::optional<Color> last_stroke;
+	std::optional<double> last_stroke_width;
+};
+
+struct PreparedSvgData {
+	uint32_t canvas_width{1920};
+	uint32_t canvas_height{1080};
+	double doc_width{1920.0};
+	double doc_height{1080.0};
+	std::string svg_content;
+	SvgInspectionResult svg_info;
+	std::unordered_set<std::string> declared_layer_svg_ids;
+	std::unordered_set<std::string> text_or_image_frame_svg_ids;
+	std::unordered_map<std::string, Rect2D> computed_bboxes_by_svg_id;
+	std::unordered_map<std::string, CachedLayerSvgDoc> cached_layer_docs;
+	std::unique_ptr<lunasvg::Document> implicit_bg_doc;
+	bool has_implicit_background{false};
+
+	PreparedSvgData() = default;
+	~PreparedSvgData();
+	PreparedSvgData(PreparedSvgData &&) noexcept = default;
+	PreparedSvgData &operator=(PreparedSvgData &&) noexcept = default;
+};
+
 class SvgRasterizer {
 public:
 	SvgRasterizer() = default;
 	explicit SvgRasterizer(const LoadedTemplate &tpl);
+	explicit SvgRasterizer(std::shared_ptr<PreparedSvgData> prepared);
+
+	/**
+	 * Performs CPU-only SVG inspection, bbox probing, and isolated DOM document pre-parsing.
+	 * Safe to execute on a background worker thread.
+	 */
+	static std::shared_ptr<PreparedSvgData> prepare(const LoadedTemplate &tpl);
 
 	/**
 	 * Populates `rest_bbox` on every layer in `scene` using exact SVG geometry in canvas coordinates.
@@ -54,8 +101,7 @@ public:
 
 	/**
 	 * Rasterizes a single `type: "svg"` layer into a tight-bbox premultiplied BGRA bitmap.
-	 * Descendant elements that belong to child layers are excluded (`display="none"`),
-	 * and `fill` / `stroke` / `strokeWidth` property overrides are applied.
+	 * Uses the pre-parsed isolated lunasvg::Document cache when available.
 	 */
 	RasterizedBitmap rasterize_layer(const SceneLayer &layer, double canvas_scale_x = 1.0,
 					 double canvas_scale_y = 1.0) const;
@@ -63,7 +109,10 @@ public:
 	/**
 	 * Returns true if the template has visual SVG primitives not covered by any declared layer (NXG-W001).
 	 */
-	bool has_implicit_background() const noexcept { return has_implicit_background_; }
+	bool has_implicit_background() const noexcept
+	{
+		return data_ ? data_->has_implicit_background : false;
+	}
 
 	/**
 	 * Rasterizes the uncovered implicit static background elements (if any).
@@ -71,14 +120,7 @@ public:
 	RasterizedBitmap rasterize_implicit_background(double canvas_scale_x = 1.0, double canvas_scale_y = 1.0) const;
 
 private:
-	uint32_t canvas_width_{1920};
-	uint32_t canvas_height_{1080};
-	std::string svg_content_;
-	SvgInspectionResult svg_info_;
-	std::unordered_set<std::string> declared_layer_svg_ids_;
-	std::unordered_set<std::string> text_or_image_frame_svg_ids_;
-	std::unordered_map<std::string, Rect2D> computed_bboxes_by_svg_id_;
-	bool has_implicit_background_{false};
+	std::shared_ptr<PreparedSvgData> data_;
 };
 
 } // namespace naxgc

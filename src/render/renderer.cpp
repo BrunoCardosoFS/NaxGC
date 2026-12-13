@@ -103,6 +103,10 @@ constexpr const char *kMaskEffectSource = R"(
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform texture2d target;
+uniform float4 mask_uv_row0;
+uniform float4 mask_uv_row1;
+uniform float layer_opacity;
+uniform float mask_opacity;
 
 sampler_state def_sampler {
 	Filter   = Linear;
@@ -110,16 +114,24 @@ sampler_state def_sampler {
 	AddressV = Clamp;
 };
 
-struct VertInOut {
+struct VertIn {
 	float4 pos : POSITION;
 	float2 uv  : TEXCOORD0;
 };
 
-VertInOut VSDefault(VertInOut vert_in)
+struct VertOut {
+	float4 pos     : POSITION;
+	float2 uv      : TEXCOORD0;
+	float2 mask_uv : TEXCOORD1;
+};
+
+VertOut VSMask(VertIn vert_in)
 {
-	VertInOut vert_out;
+	VertOut vert_out;
 	vert_out.pos = mul(float4(vert_in.pos.xyz, 1.0), ViewProj);
 	vert_out.uv  = vert_in.uv;
+	float3 uv1   = float3(vert_in.uv, 1.0);
+	vert_out.mask_uv = float2(dot(mask_uv_row0.xyz, uv1), dot(mask_uv_row1.xyz, uv1));
 	return vert_out;
 }
 
@@ -133,51 +145,57 @@ float3 srgb_to_linear(float3 c)
 	return float3(srgb_ch_to_linear(c.r), srgb_ch_to_linear(c.g), srgb_ch_to_linear(c.b));
 }
 
-float4 PSMaskAlpha(VertInOut vert_in) : TARGET
+float sample_mask_alpha(float2 mask_uv)
 {
-	float4 layer_c = image.Sample(def_sampler, vert_in.uv);
-	float4 mask_c  = target.Sample(def_sampler, vert_in.uv);
-	return layer_c * mask_c.a;
+	float sampled_a = target.Sample(def_sampler, mask_uv).a;
+	float in_bounds = step(0.0, mask_uv.x) * step(mask_uv.x, 1.0) *
+			  step(0.0, mask_uv.y) * step(mask_uv.y, 1.0);
+	return sampled_a * mask_opacity * in_bounds;
 }
 
-float4 PSMaskAlphaLinearSrgb(VertInOut vert_in) : TARGET
+float4 PSMaskAlpha(VertOut vert_in) : TARGET
 {
 	float4 layer_c = image.Sample(def_sampler, vert_in.uv);
-	float4 mask_c  = target.Sample(def_sampler, vert_in.uv);
-	float4 rgba    = layer_c * mask_c.a;
-	if (rgba.a > 0.0) {
-		float3 straight_srgb = saturate(rgba.rgb / rgba.a);
+	float mask_a   = sample_mask_alpha(vert_in.mask_uv);
+	return layer_c * (mask_a * layer_opacity);
+}
+
+float4 PSMaskAlphaLinearSrgb(VertOut vert_in) : TARGET
+{
+	float4 layer_c = image.Sample(def_sampler, vert_in.uv);
+	float mask_a   = sample_mask_alpha(vert_in.mask_uv);
+	if (layer_c.a > 0.0) {
+		float3 straight_srgb = saturate(layer_c.rgb / layer_c.a);
 		float3 straight_lin  = srgb_to_linear(straight_srgb);
-		rgba.rgb = straight_lin * rgba.a;
+		layer_c.rgb = straight_lin * layer_c.a;
 	}
-	return rgba;
+	return layer_c * (mask_a * layer_opacity);
 }
 
-float4 PSMaskInverse(VertInOut vert_in) : TARGET
+float4 PSMaskInverse(VertOut vert_in) : TARGET
 {
 	float4 layer_c = image.Sample(def_sampler, vert_in.uv);
-	float4 mask_c  = target.Sample(def_sampler, vert_in.uv);
-	return layer_c * (1.0 - mask_c.a);
+	float mask_a   = sample_mask_alpha(vert_in.mask_uv);
+	return layer_c * ((1.0 - mask_a) * layer_opacity);
 }
 
-float4 PSMaskInverseLinearSrgb(VertInOut vert_in) : TARGET
+float4 PSMaskInverseLinearSrgb(VertOut vert_in) : TARGET
 {
 	float4 layer_c = image.Sample(def_sampler, vert_in.uv);
-	float4 mask_c  = target.Sample(def_sampler, vert_in.uv);
-	float4 rgba    = layer_c * (1.0 - mask_c.a);
-	if (rgba.a > 0.0) {
-		float3 straight_srgb = saturate(rgba.rgb / rgba.a);
+	float mask_a   = sample_mask_alpha(vert_in.mask_uv);
+	if (layer_c.a > 0.0) {
+		float3 straight_srgb = saturate(layer_c.rgb / layer_c.a);
 		float3 straight_lin  = srgb_to_linear(straight_srgb);
-		rgba.rgb = straight_lin * rgba.a;
+		layer_c.rgb = straight_lin * layer_c.a;
 	}
-	return rgba;
+	return layer_c * ((1.0 - mask_a) * layer_opacity);
 }
 
 technique DrawAlpha
 {
 	pass
 	{
-		vertex_shader = VSDefault(vert_in);
+		vertex_shader = VSMask(vert_in);
 		pixel_shader  = PSMaskAlpha(vert_in);
 	}
 }
@@ -186,7 +204,7 @@ technique DrawAlphaLinearSrgb
 {
 	pass
 	{
-		vertex_shader = VSDefault(vert_in);
+		vertex_shader = VSMask(vert_in);
 		pixel_shader  = PSMaskAlphaLinearSrgb(vert_in);
 	}
 }
@@ -195,7 +213,7 @@ technique DrawInverse
 {
 	pass
 	{
-		vertex_shader = VSDefault(vert_in);
+		vertex_shader = VSMask(vert_in);
 		pixel_shader  = PSMaskInverse(vert_in);
 	}
 }
@@ -204,7 +222,7 @@ technique DrawInverseLinearSrgb
 {
 	pass
 	{
-		vertex_shader = VSDefault(vert_in);
+		vertex_shader = VSMask(vert_in);
 		pixel_shader  = PSMaskInverseLinearSrgb(vert_in);
 	}
 }
@@ -231,18 +249,29 @@ Renderer::~Renderer()
 			layer_effect_ = nullptr;
 			image_param_ = nullptr;
 			opacity_param_ = nullptr;
+			tech_layer_draw_ = nullptr;
+			tech_layer_draw_srgb_ = nullptr;
 		}
 		if (mask_effect_ != nullptr) {
 			gs_effect_destroy(mask_effect_);
 			mask_effect_ = nullptr;
 			mask_image_param_ = nullptr;
 			mask_target_param_ = nullptr;
+			mask_uv_row0_param_ = nullptr;
+			mask_uv_row1_param_ = nullptr;
+			mask_layer_opacity_param_ = nullptr;
+			mask_opacity_param_ = nullptr;
+			tech_mask_alpha_ = nullptr;
+			tech_mask_alpha_srgb_ = nullptr;
+			tech_mask_inverse_ = nullptr;
+			tech_mask_inverse_srgb_ = nullptr;
 		}
 		obs_leave_graphics();
 	}
 }
 
-void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &scene)
+void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &scene,
+			    std::shared_ptr<PreparedSvgData> prepared_svg)
 {
 	if (!tpl) {
 		clear();
@@ -250,10 +279,19 @@ void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &sc
 	}
 
 	active_template_ = std::move(tpl);
-	svg_rasterizer_ = SvgRasterizer(*active_template_);
+	svg_rasterizer_ = prepared_svg ? SvgRasterizer(std::move(prepared_svg)) : SvgRasterizer(*active_template_);
 	svg_rasterizer_.populate_scene_rest_bboxes(scene);
-	text_rasterizer_ = TextRasterizer(*active_template_);
+	text_rasterizer_ = TextRasterizer::from_cached_aliases(*active_template_);
+	last_font_registry_generation_ = TextRasterizer::font_registry_generation();
 	texture_cache_.reset(scene.layers().size());
+
+	// Track which layers can have dynamic content mutations (Text, Image, or SVG targeted by controls/clips/states)
+	layer_has_dynamic_content_.assign(scene.layers().size(), false);
+	for (std::size_t i = 0; i < scene.layers().size(); ++i) {
+		if (scene.layers()[i].type != LayerType::Svg) {
+			layer_has_dynamic_content_[i] = true;
+		}
+	}
 
 	implicit_bg_dirty_ = svg_rasterizer_.has_implicit_background();
 	last_canvas_scale_x_ = 0.0;
@@ -267,7 +305,9 @@ void Renderer::clear()
 	text_rasterizer_ = TextRasterizer{};
 	texture_cache_.clear();
 	texrender_pool_.clear();
+	layer_has_dynamic_content_.clear();
 	implicit_bg_dirty_ = false;
+	last_font_registry_generation_ = 0;
 	last_canvas_scale_x_ = 1.0;
 	last_canvas_scale_y_ = 1.0;
 }
@@ -290,7 +330,10 @@ bool Renderer::ensure_effect_in_graphics()
 
 	image_param_ = gs_effect_get_param_by_name(layer_effect_, "image");
 	opacity_param_ = gs_effect_get_param_by_name(layer_effect_, "opacity");
-	return image_param_ != nullptr && opacity_param_ != nullptr;
+	tech_layer_draw_ = gs_effect_get_technique(layer_effect_, "Draw");
+	tech_layer_draw_srgb_ = gs_effect_get_technique(layer_effect_, "DrawLinearSrgb");
+	return image_param_ != nullptr && opacity_param_ != nullptr && tech_layer_draw_ != nullptr &&
+	       tech_layer_draw_srgb_ != nullptr;
 }
 
 bool Renderer::ensure_mask_effect_in_graphics()
@@ -311,7 +354,18 @@ bool Renderer::ensure_mask_effect_in_graphics()
 
 	mask_image_param_ = gs_effect_get_param_by_name(mask_effect_, "image");
 	mask_target_param_ = gs_effect_get_param_by_name(mask_effect_, "target");
-	return mask_image_param_ != nullptr && mask_target_param_ != nullptr;
+	mask_uv_row0_param_ = gs_effect_get_param_by_name(mask_effect_, "mask_uv_row0");
+	mask_uv_row1_param_ = gs_effect_get_param_by_name(mask_effect_, "mask_uv_row1");
+	mask_layer_opacity_param_ = gs_effect_get_param_by_name(mask_effect_, "layer_opacity");
+	mask_opacity_param_ = gs_effect_get_param_by_name(mask_effect_, "mask_opacity");
+	tech_mask_alpha_ = gs_effect_get_technique(mask_effect_, "DrawAlpha");
+	tech_mask_alpha_srgb_ = gs_effect_get_technique(mask_effect_, "DrawAlphaLinearSrgb");
+	tech_mask_inverse_ = gs_effect_get_technique(mask_effect_, "DrawInverse");
+	tech_mask_inverse_srgb_ = gs_effect_get_technique(mask_effect_, "DrawInverseLinearSrgb");
+	return mask_image_param_ != nullptr && mask_target_param_ != nullptr && mask_uv_row0_param_ != nullptr &&
+	       mask_uv_row1_param_ != nullptr && mask_layer_opacity_param_ != nullptr &&
+	       mask_opacity_param_ != nullptr && tech_mask_alpha_ != nullptr && tech_mask_alpha_srgb_ != nullptr &&
+	       tech_mask_inverse_ != nullptr && tech_mask_inverse_srgb_ != nullptr;
 }
 
 void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_width, uint32_t output_height,
@@ -321,18 +375,30 @@ void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_wid
 		return;
 	}
 
+	const uint64_t cur_font_gen = TextRasterizer::font_registry_generation();
+	if (cur_font_gen != last_font_registry_generation_) {
+		last_font_registry_generation_ = cur_font_gen;
+		text_rasterizer_.refresh_aliases_from_cache(*active_template_);
+		scene.mark_text_layers_dirty();
+	}
+
 	const double cw = static_cast<double>(std::max(1u, scene.canvas().width));
 	const double ch = static_cast<double>(std::max(1u, scene.canvas().height));
 	const double scale_x = static_cast<double>(std::max(1u, output_width)) / cw;
 	const double scale_y = static_cast<double>(std::max(1u, output_height)) / ch;
 
-	if (std::abs(scale_x - last_canvas_scale_x_) > 1e-4 || std::abs(scale_y - last_canvas_scale_y_) > 1e-4) {
+	const bool scale_changed =
+		(std::abs(scale_x - last_canvas_scale_x_) > 1e-4 || std::abs(scale_y - last_canvas_scale_y_) > 1e-4);
+
+	if (scale_changed) {
 		last_canvas_scale_x_ = scale_x;
 		last_canvas_scale_y_ = scale_y;
 		implicit_bg_dirty_ = svg_rasterizer_.has_implicit_background();
-		for (auto &layer : scene.layers()) {
-			layer.content_dirty = true;
-		}
+		scene.mark_all_layers_dirty();
+	}
+
+	if (!implicit_bg_dirty_ && !scene.any_layer_dirty()) {
+		return;
 	}
 
 	if (implicit_bg_dirty_) {
@@ -341,14 +407,20 @@ void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_wid
 		implicit_bg_dirty_ = false;
 	}
 
+	if (!scene.any_layer_dirty()) {
+		return;
+	}
+
 	std::size_t rerastered_count = 0;
+	bool any_remaining_dirty = false;
 	for (std::size_t i = 0; i < scene.layers().size(); ++i) {
-		if (rerastered_count >= max_layers_per_frame) {
-			break;
-		}
 		SceneLayer &layer = scene.layers()[i];
 		if (!layer.content_dirty) {
 			continue;
+		}
+		if (rerastered_count >= max_layers_per_frame) {
+			any_remaining_dirty = true;
+			break;
 		}
 
 		RasterizedBitmap bmp;
@@ -358,9 +430,18 @@ void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_wid
 			bmp = text_rasterizer_.rasterize_layer(layer, scale_x, scale_y);
 		}
 
-		texture_cache_.upload_in_graphics(i, bmp);
+		const bool is_dyn = (i < layer_has_dynamic_content_.size()) && layer_has_dynamic_content_[i];
+		texture_cache_.upload_in_graphics(i, bmp, is_dyn);
+		if (i < layer_has_dynamic_content_.size()) {
+			// Subsequent dirty updates on an SVG layer indicate dynamic color/stroke changes -> keep GS_DYNAMIC
+			layer_has_dynamic_content_[i] = true;
+		}
 		layer.content_dirty = false;
 		++rerastered_count;
+	}
+
+	if (!any_remaining_dirty) {
+		scene.clear_any_layer_dirty();
 	}
 }
 
@@ -385,8 +466,7 @@ void Renderer::draw_slot_with_matrix(const LayerTextureSlot &slot, const Mat2D &
 	gs_effect_set_texture(image_param_, slot.texture);
 	gs_effect_set_float(opacity_param_, static_cast<float>(std::clamp(opacity, 0.0, 1.0)));
 
-	const char *tech_name = linear_srgb ? "DrawLinearSrgb" : "Draw";
-	gs_technique_t *tech = gs_effect_get_technique(layer_effect_, tech_name);
+	gs_technique_t *tech = linear_srgb ? tech_layer_draw_srgb_ : tech_layer_draw_;
 	if (tech == nullptr) {
 		return;
 	}
@@ -406,45 +486,13 @@ void Renderer::draw_slot_with_matrix(const LayerTextureSlot &slot, const Mat2D &
 	gs_matrix_pop();
 }
 
-void Renderer::draw_mask_composite(gs_texture_t *layer_tex, gs_texture_t *mask_tex, uint32_t width, uint32_t height,
-				   MaskMode mode, bool linear_srgb)
-{
-	if (!ensure_mask_effect_in_graphics() || layer_tex == nullptr || mask_tex == nullptr || width == 0 ||
-	    height == 0) {
-		return;
-	}
-
-	gs_effect_set_texture(mask_image_param_, layer_tex);
-	gs_effect_set_texture(mask_target_param_, mask_tex);
-
-	const char *tech_name = nullptr;
-	if (mode == MaskMode::Alpha) {
-		tech_name = linear_srgb ? "DrawAlphaLinearSrgb" : "DrawAlpha";
-	} else {
-		tech_name = linear_srgb ? "DrawInverseLinearSrgb" : "DrawInverse";
-	}
-
-	gs_technique_t *tech = gs_effect_get_technique(mask_effect_, tech_name);
-	if (tech == nullptr) {
-		return;
-	}
-
-	const size_t passes = gs_technique_begin(tech);
-	for (size_t p = 0; p < passes; ++p) {
-		if (gs_technique_begin_pass(tech, p)) {
-			gs_draw_sprite(layer_tex, 0, width, height);
-			gs_technique_end_pass(tech);
-		}
-	}
-	gs_technique_end(tech);
-}
-
-void Renderer::draw_masked_layer(const Scene &scene, std::size_t layer_index, uint32_t output_width,
-				 uint32_t output_height, const Mat2D &canvas_to_output, bool linear_srgb)
+void Renderer::draw_masked_layer(const Scene &scene, std::size_t layer_index, const Mat2D &canvas_to_output,
+				 bool linear_srgb)
 {
 	const SceneLayer &layer = scene.layers()[layer_index];
 	const LayerTextureSlot *layer_slot = texture_cache_.get(layer_index);
-	if (layer_slot == nullptr || !layer_slot->has_content) {
+	if (layer_slot == nullptr || !layer_slot->has_content || layer_slot->texture == nullptr ||
+	    layer_slot->width == 0 || layer_slot->height == 0 || layer_slot->canvas_rect.is_empty()) {
 		return;
 	}
 
@@ -465,70 +513,84 @@ void Renderer::draw_masked_layer(const Scene &scene, std::size_t layer_index, ui
 	const LayerTextureSlot *mask_slot = texture_cache_.get(mask_index);
 
 	const bool mask_invisible = (!mask_layer.effective_visible || mask_layer.effective_opacity <= 0.0 ||
-				     mask_slot == nullptr || !mask_slot->has_content);
+				     mask_slot == nullptr || !mask_slot->has_content || mask_slot->texture == nullptr ||
+				     mask_slot->canvas_rect.is_empty());
 
-	if (mask_invisible) {
+	std::optional<Mat2D> inv_mask_uv_to_canvas;
+	if (!mask_invisible) {
+		const Mat2D mask_uv_to_canvas =
+			mask_layer.world_matrix * Mat2D::translation(mask_slot->canvas_rect.x, mask_slot->canvas_rect.y) *
+			Mat2D::scale(mask_slot->canvas_rect.width, mask_slot->canvas_rect.height);
+		inv_mask_uv_to_canvas = mask_uv_to_canvas.inverted();
+	}
+
+	if (!inv_mask_uv_to_canvas.has_value()) {
 		if (layer.mask_mode == MaskMode::Alpha) {
-			// Zero alpha mask leaves nothing visible
 			return;
 		}
-		// Inverse mode: 1.0 - 0.0 = 1.0 (drawn unmasked)
 		draw_slot_with_matrix(*layer_slot, canvas_to_output, layer.world_matrix, layer.effective_opacity,
 				      linear_srgb);
 		return;
 	}
 
-	const enum gs_color_space space = gs_get_color_space();
-	const enum gs_color_format format = gs_get_format_from_space(space);
-
-	gs_texrender_t *tex_layer = texrender_pool_.acquire(format);
-	gs_texrender_t *tex_mask = texrender_pool_.acquire(format);
-	if (tex_layer == nullptr || tex_mask == nullptr) {
-		texrender_pool_.release_all();
+	if (!ensure_mask_effect_in_graphics()) {
 		return;
 	}
 
-	const struct vec4 transparent = {0.0f, 0.0f, 0.0f, 0.0f};
+	// Single-pass GPU mask: compute affine transform mapping layer UV [0..1]^2 -> mask UV [0..1]^2
+	const Mat2D layer_uv_to_canvas =
+		layer.world_matrix * Mat2D::translation(layer_slot->canvas_rect.x, layer_slot->canvas_rect.y) *
+		Mat2D::scale(layer_slot->canvas_rect.width, layer_slot->canvas_rect.height);
+	const Mat2D layer_uv_to_mask_uv = (*inv_mask_uv_to_canvas) * layer_uv_to_canvas;
 
-	// 1. Render masked layer into intermediate texrender A (raw premultiplied sRGB)
-	if (gs_texrender_begin_with_color_space(tex_layer, output_width, output_height, space)) {
-		gs_ortho(0.0f, static_cast<float>(output_width), 0.0f, static_cast<float>(output_height), -100.0f,
-			 100.0f);
-		gs_clear(GS_CLEAR_COLOR, &transparent, 0.0f, 0);
+	const double tex_to_canvas_sx = layer_slot->canvas_rect.width / static_cast<double>(layer_slot->width);
+	const double tex_to_canvas_sy = layer_slot->canvas_rect.height / static_cast<double>(layer_slot->height);
+	const Mat2D tex_to_canvas = Mat2D::translation(layer_slot->canvas_rect.x, layer_slot->canvas_rect.y) *
+				    Mat2D::scale(tex_to_canvas_sx, tex_to_canvas_sy);
+	const Mat2D final_mat = canvas_to_output * layer.world_matrix * tex_to_canvas;
 
-		gs_blend_state_push();
-		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-		draw_slot_with_matrix(*layer_slot, canvas_to_output, layer.world_matrix, layer.effective_opacity,
-				      false);
-		gs_blend_state_pop();
+	struct matrix4 obs_mat;
+	mat2d_to_obs_matrix4(final_mat, obs_mat);
 
-		gs_texrender_end(tex_layer);
+	struct vec4 row0;
+	vec4_set(&row0, static_cast<float>(layer_uv_to_mask_uv.a), static_cast<float>(layer_uv_to_mask_uv.c),
+		 static_cast<float>(layer_uv_to_mask_uv.tx), 0.0f);
+	struct vec4 row1;
+	vec4_set(&row1, static_cast<float>(layer_uv_to_mask_uv.b), static_cast<float>(layer_uv_to_mask_uv.d),
+		 static_cast<float>(layer_uv_to_mask_uv.ty), 0.0f);
+
+	gs_effect_set_texture(mask_image_param_, layer_slot->texture);
+	gs_effect_set_texture(mask_target_param_, mask_slot->texture);
+	gs_effect_set_vec4(mask_uv_row0_param_, &row0);
+	gs_effect_set_vec4(mask_uv_row1_param_, &row1);
+	gs_effect_set_float(mask_layer_opacity_param_,
+			    static_cast<float>(std::clamp(layer.effective_opacity, 0.0, 1.0)));
+	gs_effect_set_float(mask_opacity_param_,
+			    static_cast<float>(std::clamp(mask_layer.effective_opacity, 0.0, 1.0)));
+
+	gs_technique_t *tech = nullptr;
+	if (layer.mask_mode == MaskMode::Alpha) {
+		tech = linear_srgb ? tech_mask_alpha_srgb_ : tech_mask_alpha_;
+	} else {
+		tech = linear_srgb ? tech_mask_inverse_srgb_ : tech_mask_inverse_;
+	}
+	if (tech == nullptr) {
+		return;
 	}
 
-	// 2. Render mask layer into intermediate texrender B (evaluated in canvas space with its own transform)
-	if (gs_texrender_begin_with_color_space(tex_mask, output_width, output_height, space)) {
-		gs_ortho(0.0f, static_cast<float>(output_width), 0.0f, static_cast<float>(output_height), -100.0f,
-			 100.0f);
-		gs_clear(GS_CLEAR_COLOR, &transparent, 0.0f, 0);
+	gs_matrix_push();
+	gs_matrix_mul(&obs_mat);
 
-		gs_blend_state_push();
-		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-		draw_slot_with_matrix(*mask_slot, canvas_to_output, mask_layer.world_matrix,
-				      mask_layer.effective_opacity, false);
-		gs_blend_state_pop();
-
-		gs_texrender_end(tex_mask);
+	const size_t passes = gs_technique_begin(tech);
+	for (size_t p = 0; p < passes; ++p) {
+		if (gs_technique_begin_pass(tech, p)) {
+			gs_draw_sprite(layer_slot->texture, 0, layer_slot->width, layer_slot->height);
+			gs_technique_end_pass(tech);
+		}
 	}
+	gs_technique_end(tech);
 
-	// 3. Compose A * alfa(B) into main output framebuffer
-	gs_texture_t *layer_target_tex = gs_texrender_get_texture(tex_layer);
-	gs_texture_t *mask_target_tex = gs_texrender_get_texture(tex_mask);
-	if (layer_target_tex != nullptr && mask_target_tex != nullptr) {
-		draw_mask_composite(layer_target_tex, mask_target_tex, output_width, output_height, layer.mask_mode,
-				    linear_srgb);
-	}
-
-	texrender_pool_.release_all();
+	gs_matrix_pop();
 }
 
 void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_height)
@@ -542,7 +604,9 @@ void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_heigh
 	}
 
 	update_dirty_layers_in_graphics(scene, output_width, output_height);
-	scene.evaluate_transforms();
+	if (scene.transforms_dirty()) {
+		scene.evaluate_transforms();
+	}
 
 	const double cw = static_cast<double>(std::max(1u, scene.canvas().width));
 	const double ch = static_cast<double>(std::max(1u, scene.canvas().height));
@@ -573,7 +637,7 @@ void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_heigh
 		}
 
 		if (layer.mask_layer_index.has_value()) {
-			draw_masked_layer(scene, i, output_width, output_height, canvas_to_output, linear_srgb);
+			draw_masked_layer(scene, i, canvas_to_output, linear_srgb);
 		} else {
 			const LayerTextureSlot *slot = texture_cache_.get(i);
 			if (slot != nullptr && slot->has_content) {

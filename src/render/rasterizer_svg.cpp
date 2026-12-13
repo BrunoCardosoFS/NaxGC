@@ -374,73 +374,78 @@ std::string rewrite_svg_document(std::string_view svg_content, const SvgFilterOp
 
 } // namespace
 
-SvgRasterizer::SvgRasterizer(const LoadedTemplate &tpl)
-	: canvas_width_(tpl.manifest.canvas.width),
-	  canvas_height_(tpl.manifest.canvas.height),
-	  svg_content_(tpl.svg_content),
-	  svg_info_(tpl.svg_info)
+PreparedSvgData::~PreparedSvgData() = default;
+
+SvgRasterizer::SvgRasterizer(const LoadedTemplate &tpl) : data_(prepare(tpl)) {}
+
+SvgRasterizer::SvgRasterizer(std::shared_ptr<PreparedSvgData> prepared) : data_(std::move(prepared)) {}
+
+std::shared_ptr<PreparedSvgData> SvgRasterizer::prepare(const LoadedTemplate &tpl)
 {
-	for (const auto &[lname, ldef] : tpl.manifest.layers) {
-		(void)lname;
+	auto data = std::make_shared<PreparedSvgData>();
+	data->canvas_width = tpl.manifest.canvas.width;
+	data->canvas_height = tpl.manifest.canvas.height;
+	data->svg_content = tpl.svg_content;
+	data->svg_info = tpl.svg_info;
+
+	for (const auto &kv : tpl.manifest.layers) {
+		const LayerDef &ldef = kv.second;
 		if (!ldef.id.empty()) {
-			declared_layer_svg_ids_.insert(ldef.id);
+			data->declared_layer_svg_ids.insert(ldef.id);
 			if (ldef.type == LayerType::Text || ldef.type == LayerType::Image) {
-				text_or_image_frame_svg_ids_.insert(ldef.id);
+				data->text_or_image_frame_svg_ids.insert(ldef.id);
 			}
 		}
 	}
 
 	// Check if any visual primitive is uncovered (NXG-W001 implicit static background)
-	for (const auto &prim : svg_info_.visual_primitives) {
-		bool covered = (!prim.id.empty() && declared_layer_svg_ids_.count(prim.id) > 0);
+	for (const auto &prim : data->svg_info.visual_primitives) {
+		bool covered = (!prim.id.empty() && data->declared_layer_svg_ids.count(prim.id) > 0);
 		if (!covered) {
 			for (const std::string &anc : prim.ancestor_ids) {
-				if (declared_layer_svg_ids_.count(anc) > 0) {
+				if (data->declared_layer_svg_ids.count(anc) > 0) {
 					covered = true;
 					break;
 				}
 			}
 		}
 		if (!covered) {
-			has_implicit_background_ = true;
+			data->has_implicit_background = true;
 			break;
 		}
 	}
 
 	// Probe bounding boxes of all declared layers in canvas coordinates.
-	// For text/image frames (<rect id="txt_*" fill="none"/>), we force fill="#ffffff" in the probe
-	// so lunasvg computes their exact transformed bounding box.
 	SvgFilterOptions probe_opts;
-	probe_opts.force_fill_ids = &text_or_image_frame_svg_ids_;
-	const std::string probe_svg = rewrite_svg_document(svg_content_, probe_opts);
+	probe_opts.force_fill_ids = &data->text_or_image_frame_svg_ids;
+	const std::string probe_svg = rewrite_svg_document(data->svg_content, probe_opts);
 
 	auto probe_doc = lunasvg::Document::loadFromData(probe_svg.data(), probe_svg.size());
-	const double doc_w = (probe_doc && probe_doc->width() > 0.0) ? probe_doc->width()
-								     : static_cast<double>(canvas_width_);
-	const double doc_h = (probe_doc && probe_doc->height() > 0.0) ? probe_doc->height()
-								      : static_cast<double>(canvas_height_);
-	const double sx = static_cast<double>(canvas_width_) / doc_w;
-	const double sy = static_cast<double>(canvas_height_) / doc_h;
+	data->doc_width = (probe_doc && probe_doc->width() > 0.0) ? probe_doc->width()
+								  : static_cast<double>(data->canvas_width);
+	data->doc_height = (probe_doc && probe_doc->height() > 0.0) ? probe_doc->height()
+								    : static_cast<double>(data->canvas_height);
+	const double sx = static_cast<double>(data->canvas_width) / data->doc_width;
+	const double sy = static_cast<double>(data->canvas_height) / data->doc_height;
 
-	for (const auto &[lname, ldef] : tpl.manifest.layers) {
-		(void)lname;
+	for (const auto &kv : tpl.manifest.layers) {
+		const LayerDef &ldef = kv.second;
 		if (ldef.id.empty()) {
 			continue;
 		}
 
-		// For SVG group layers that contain child layers, probe the isolated layer so child layers
-		// don't artificially inflate the parent's own raster bbox.
 		Rect2D bbox{};
-		if (ldef.type == LayerType::Svg) {
+		if (ldef.type == LayerType::Svg &&
+		    data->cached_layer_docs.find(ldef.id) == data->cached_layer_docs.end()) {
 			SvgFilterOptions iso_opts;
 			iso_opts.target_id = ldef.id;
-			auto elem_it = svg_info_.elements_by_id.find(ldef.id);
-			if (elem_it != svg_info_.elements_by_id.end()) {
+			auto elem_it = data->svg_info.elements_by_id.find(ldef.id);
+			if (elem_it != data->svg_info.elements_by_id.end()) {
 				iso_opts.target_ancestors.insert(elem_it->second.ancestor_ids.begin(),
 								 elem_it->second.ancestor_ids.end());
 			}
-			iso_opts.declared_layer_ids = &declared_layer_svg_ids_;
-			const std::string iso_svg = rewrite_svg_document(svg_content_, iso_opts);
+			iso_opts.declared_layer_ids = &data->declared_layer_svg_ids;
+			std::string iso_svg = rewrite_svg_document(data->svg_content, iso_opts);
 			auto iso_doc = lunasvg::Document::loadFromData(iso_svg.data(), iso_svg.size());
 			if (iso_doc) {
 				auto elem = iso_doc->getElementById(ldef.id);
@@ -449,6 +454,17 @@ SvgRasterizer::SvgRasterizer(const LoadedTemplate &tpl)
 					if (b.w > 0.0 && b.h > 0.0) {
 						bbox = Rect2D{b.x * sx, b.y * sy, b.w * sx, b.h * sy};
 					}
+
+					CachedLayerSvgDoc cached;
+					if (elem_it != data->svg_info.elements_by_id.end()) {
+						cached.is_direct_shape = is_visual_shape_tag(elem_it->second.tag);
+					}
+					cached.orig_fill = elem.getAttribute("fill");
+					cached.orig_stroke = elem.getAttribute("stroke");
+					cached.orig_stroke_width = elem.getAttribute("stroke-width");
+					cached.doc = std::move(iso_doc);
+					cached.isolated_svg = std::move(iso_svg);
+					data->cached_layer_docs.emplace(ldef.id, std::move(cached));
 				}
 			}
 		}
@@ -464,8 +480,8 @@ SvgRasterizer::SvgRasterizer(const LoadedTemplate &tpl)
 		}
 
 		if (bbox.is_empty()) {
-			auto elem_it = svg_info_.elements_by_id.find(ldef.id);
-			if (elem_it != svg_info_.elements_by_id.end()) {
+			auto elem_it = data->svg_info.elements_by_id.find(ldef.id);
+			if (elem_it != data->svg_info.elements_by_id.end()) {
 				const SvgElementInfo &info = elem_it->second;
 				bbox = Rect2D{
 					info.x.value_or(0.0) * sx,
@@ -477,48 +493,157 @@ SvgRasterizer::SvgRasterizer(const LoadedTemplate &tpl)
 		}
 
 		if (!bbox.is_empty()) {
-			computed_bboxes_by_svg_id_.emplace(ldef.id, bbox);
+			data->computed_bboxes_by_svg_id.emplace(ldef.id, bbox);
 		}
 	}
+
+	if (data->has_implicit_background) {
+		SvgFilterOptions bg_opts;
+		bg_opts.declared_layer_ids = &data->declared_layer_svg_ids;
+		bg_opts.implicit_background_mode = true;
+		const std::string bg_svg = rewrite_svg_document(data->svg_content, bg_opts);
+		data->implicit_bg_doc = lunasvg::Document::loadFromData(bg_svg.data(), bg_svg.size());
+	}
+
+	return data;
 }
 
 void SvgRasterizer::populate_scene_rest_bboxes(Scene &scene) const
 {
+	if (!data_) {
+		return;
+	}
 	for (std::size_t i = 0; i < scene.layers().size(); ++i) {
 		const SceneLayer &layer = scene.layers()[i];
-		auto it = computed_bboxes_by_svg_id_.find(layer.svg_id);
-		if (it != computed_bboxes_by_svg_id_.end()) {
-			scene.set_layer_rest_bbox(i, it->second);
+		auto it = data_->computed_bboxes_by_svg_id.find(layer.svg_id);
+		if (it != data_->computed_bboxes_by_svg_id.end()) {
+			scene.set_layer_rest_bbox(i, it->second, false);
 		}
 	}
+	scene.evaluate_transforms();
 }
 
 RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double canvas_scale_x,
 						double canvas_scale_y) const
 {
 	RasterizedBitmap out;
-	if (layer.type != LayerType::Svg || layer.svg_id.empty()) {
+	if (!data_ || layer.type != LayerType::Svg || layer.svg_id.empty()) {
 		return out;
 	}
 
-	SvgFilterOptions opts;
-	opts.target_id = layer.svg_id;
-	auto elem_it = svg_info_.elements_by_id.find(layer.svg_id);
-	if (elem_it != svg_info_.elements_by_id.end()) {
-		opts.target_ancestors.insert(elem_it->second.ancestor_ids.begin(), elem_it->second.ancestor_ids.end());
-	}
-	opts.declared_layer_ids = &declared_layer_svg_ids_;
-	opts.fill_override = layer.props.fill.effective();
-	opts.stroke_override = layer.props.stroke.effective();
-	opts.stroke_width_override = layer.props.stroke_width.effective();
+	const std::optional<Color> req_fill = layer.props.fill.effective();
+	const std::optional<Color> req_stroke = layer.props.stroke.effective();
+	const std::optional<double> req_sw = layer.props.stroke_width.effective();
 
-	const std::string isolated_svg = rewrite_svg_document(svg_content_, opts);
-	auto doc = lunasvg::Document::loadFromData(isolated_svg.data(), isolated_svg.size());
-	if (!doc || doc->width() <= 0.0 || doc->height() <= 0.0) {
+	lunasvg::Document *doc_ptr = nullptr;
+	std::unique_ptr<lunasvg::Document> temp_doc;
+
+	auto cache_it = data_->cached_layer_docs.find(layer.svg_id);
+	if (cache_it != data_->cached_layer_docs.end() && cache_it->second.doc) {
+		CachedLayerSvgDoc &cached = cache_it->second;
+		const bool overrides_changed =
+			!cached.has_applied_overrides ? (req_fill.has_value() || req_stroke.has_value() || req_sw.has_value())
+						      : (cached.last_fill != req_fill || cached.last_stroke != req_stroke ||
+							 cached.last_stroke_width != req_sw);
+
+		if (overrides_changed) {
+			if (cached.is_direct_shape) {
+				auto elem = cached.doc->getElementById(layer.svg_id);
+				if (!elem.isNull()) {
+					if (req_fill.has_value()) {
+						elem.setAttribute("fill", format_rgb_hex(*req_fill));
+						if (req_fill->a < 255) {
+							elem.setAttribute("fill-opacity",
+									  format_number(static_cast<double>(req_fill->a) /
+											255.0));
+						} else {
+							elem.removeAttribute("fill-opacity");
+						}
+					} else if (!cached.orig_fill.empty()) {
+						elem.setAttribute("fill", cached.orig_fill);
+						elem.removeAttribute("fill-opacity");
+					} else {
+						elem.removeAttribute("fill");
+						elem.removeAttribute("fill-opacity");
+					}
+
+					if (req_stroke.has_value()) {
+						elem.setAttribute("stroke", format_rgb_hex(*req_stroke));
+						if (req_stroke->a < 255) {
+							elem.setAttribute(
+								"stroke-opacity",
+								format_number(static_cast<double>(req_stroke->a) /
+									      255.0));
+						} else {
+							elem.removeAttribute("stroke-opacity");
+						}
+					} else if (!cached.orig_stroke.empty()) {
+						elem.setAttribute("stroke", cached.orig_stroke);
+						elem.removeAttribute("stroke-opacity");
+					} else {
+						elem.removeAttribute("stroke");
+						elem.removeAttribute("stroke-opacity");
+					}
+
+					if (req_sw.has_value()) {
+						elem.setAttribute("stroke-width", format_number(*req_sw));
+					} else if (!cached.orig_stroke_width.empty()) {
+						elem.setAttribute("stroke-width", cached.orig_stroke_width);
+					} else {
+						elem.removeAttribute("stroke-width");
+					}
+
+					cached.doc->updateLayout();
+				}
+			} else {
+				SvgFilterOptions opts;
+				opts.target_id = layer.svg_id;
+				auto elem_it = data_->svg_info.elements_by_id.find(layer.svg_id);
+				if (elem_it != data_->svg_info.elements_by_id.end()) {
+					opts.target_ancestors.insert(elem_it->second.ancestor_ids.begin(),
+								     elem_it->second.ancestor_ids.end());
+				}
+				opts.declared_layer_ids = &data_->declared_layer_svg_ids;
+				opts.fill_override = req_fill;
+				opts.stroke_override = req_stroke;
+				opts.stroke_width_override = req_sw;
+				const std::string rewritten = rewrite_svg_document(data_->svg_content, opts);
+				auto rebuilt = lunasvg::Document::loadFromData(rewritten.data(), rewritten.size());
+				if (rebuilt) {
+					cached.doc = std::move(rebuilt);
+				}
+			}
+			cached.has_applied_overrides = (req_fill.has_value() || req_stroke.has_value() || req_sw.has_value());
+			cached.last_fill = req_fill;
+			cached.last_stroke = req_stroke;
+			cached.last_stroke_width = req_sw;
+		}
+		doc_ptr = cached.doc.get();
+	}
+
+	if (!doc_ptr) {
+		SvgFilterOptions opts;
+		opts.target_id = layer.svg_id;
+		auto elem_it = data_->svg_info.elements_by_id.find(layer.svg_id);
+		if (elem_it != data_->svg_info.elements_by_id.end()) {
+			opts.target_ancestors.insert(elem_it->second.ancestor_ids.begin(),
+						     elem_it->second.ancestor_ids.end());
+		}
+		opts.declared_layer_ids = &data_->declared_layer_svg_ids;
+		opts.fill_override = req_fill;
+		opts.stroke_override = req_stroke;
+		opts.stroke_width_override = req_sw;
+
+		const std::string isolated_svg = rewrite_svg_document(data_->svg_content, opts);
+		temp_doc = lunasvg::Document::loadFromData(isolated_svg.data(), isolated_svg.size());
+		doc_ptr = temp_doc.get();
+	}
+
+	if (!doc_ptr || doc_ptr->width() <= 0.0 || doc_ptr->height() <= 0.0) {
 		return out;
 	}
 
-	auto elem = doc->getElementById(layer.svg_id);
+	auto elem = doc_ptr->getElementById(layer.svg_id);
 	if (elem.isNull()) {
 		return out;
 	}
@@ -528,8 +653,8 @@ RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double 
 		return out;
 	}
 
-	const double svg_to_canvas_x = static_cast<double>(canvas_width_) / doc->width();
-	const double svg_to_canvas_y = static_cast<double>(canvas_height_) / doc->height();
+	const double svg_to_canvas_x = static_cast<double>(data_->canvas_width) / doc_ptr->width();
+	const double svg_to_canvas_y = static_cast<double>(data_->canvas_height) / doc_ptr->height();
 
 	const double cx = raw_box.x * svg_to_canvas_x;
 	const double cy = raw_box.y * svg_to_canvas_y;
@@ -553,11 +678,9 @@ RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double 
 	const uint32_t bmp_h =
 		std::clamp(static_cast<uint32_t>(std::lround(rh * eff_sy)), 1u, kMaxLayerTextureDimension);
 
-	lunasvg::Bitmap bitmap(bmp_w, bmp_h);
-	if (!bitmap.valid()) {
-		return out;
-	}
-	bitmap.clear(0x00000000);
+	const std::size_t byte_count = static_cast<std::size_t>(bmp_w) * static_cast<std::size_t>(bmp_h) * 4u;
+	out.bgra_premultiplied.assign(byte_count, 0);
+	lunasvg::Bitmap bitmap(out.bgra_premultiplied.data(), bmp_w, bmp_h, bmp_w * 4u);
 
 	// Map SVG document space into the tight bitmap [0..bmp_w, 0..bmp_h]
 	const double pixel_per_canvas_x = static_cast<double>(bmp_w) / rw;
@@ -568,11 +691,8 @@ RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double 
 	const double mat_ty = -ry * pixel_per_canvas_y;
 
 	const lunasvg::Matrix matrix(mat_sx, 0.0, 0.0, mat_sy, mat_tx, mat_ty);
-	doc->render(bitmap, matrix);
+	doc_ptr->render(bitmap, matrix);
 
-	const std::size_t byte_count = static_cast<std::size_t>(bmp_w) * static_cast<std::size_t>(bmp_h) * 4u;
-	out.bgra_premultiplied.resize(byte_count);
-	std::memcpy(out.bgra_premultiplied.data(), bitmap.data(), byte_count);
 	out.width = bmp_w;
 	out.height = bmp_h;
 	out.canvas_rect = Rect2D{rx, ry, rw, rh};
@@ -582,40 +702,30 @@ RasterizedBitmap SvgRasterizer::rasterize_layer(const SceneLayer &layer, double 
 RasterizedBitmap SvgRasterizer::rasterize_implicit_background(double canvas_scale_x, double canvas_scale_y) const
 {
 	RasterizedBitmap out;
-	if (!has_implicit_background_) {
+	if (!data_ || !data_->has_implicit_background || !data_->implicit_bg_doc) {
 		return out;
 	}
 
-	SvgFilterOptions opts;
-	opts.declared_layer_ids = &declared_layer_svg_ids_;
-	opts.implicit_background_mode = true;
-
-	const std::string bg_svg = rewrite_svg_document(svg_content_, opts);
-	auto doc = lunasvg::Document::loadFromData(bg_svg.data(), bg_svg.size());
-	if (!doc || doc->width() <= 0.0 || doc->height() <= 0.0) {
+	const lunasvg::Document *doc_ptr = data_->implicit_bg_doc.get();
+	if (doc_ptr->width() <= 0.0 || doc_ptr->height() <= 0.0) {
 		return out;
 	}
 
-	const double cw = static_cast<double>(canvas_width_);
-	const double ch = static_cast<double>(canvas_height_);
+	const double cw = static_cast<double>(data_->canvas_width);
+	const double ch = static_cast<double>(data_->canvas_height);
 	const uint32_t bmp_w = std::clamp(static_cast<uint32_t>(std::lround(cw * std::max(0.05, canvas_scale_x))), 1u,
 					  kMaxLayerTextureDimension);
 	const uint32_t bmp_h = std::clamp(static_cast<uint32_t>(std::lround(ch * std::max(0.05, canvas_scale_y))), 1u,
 					  kMaxLayerTextureDimension);
 
-	lunasvg::Bitmap bitmap(bmp_w, bmp_h);
-	if (!bitmap.valid()) {
-		return out;
-	}
-	bitmap.clear(0x00000000);
-
-	const lunasvg::Matrix matrix(static_cast<double>(bmp_w) / doc->width(), 0.0, 0.0,
-				     static_cast<double>(bmp_h) / doc->height(), 0.0, 0.0);
-	doc->render(bitmap, matrix);
-
 	const std::size_t byte_count = static_cast<std::size_t>(bmp_w) * static_cast<std::size_t>(bmp_h) * 4u;
-	out.bgra_premultiplied.resize(byte_count);
-	std::memcpy(out.bgra_premultiplied.data(), bitmap.data(), byte_count);
+	out.bgra_premultiplied.assign(byte_count, 0);
+	lunasvg::Bitmap bitmap(out.bgra_premultiplied.data(), bmp_w, bmp_h, bmp_w * 4u);
+
+	const lunasvg::Matrix matrix(static_cast<double>(bmp_w) / doc_ptr->width(), 0.0, 0.0,
+				     static_cast<double>(bmp_h) / doc_ptr->height(), 0.0, 0.0);
+	doc_ptr->render(bitmap, matrix);
+
 	out.width = bmp_w;
 	out.height = bmp_h;
 	out.canvas_rect = Rect2D{0.0, 0.0, cw, ch};

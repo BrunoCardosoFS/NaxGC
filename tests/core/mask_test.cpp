@@ -232,3 +232,39 @@ TEST_CASE("template_mask_reveals_text_when_moving_from_offset_to_rest")
 	const double offair_mask_right = mask_layer->rest_bbox.x + mask_layer->rest_bbox.width * 0.0;
 	CHECK(offair_mask_right < txt_left);
 }
+
+TEST_CASE("single_pass_mask_uv_matrix_math_and_degenerate_collapse")
+{
+	// Layer quad at (292, 820) size (1036, 84) in canvas space
+	const naxgc::Mat2D layer_uv_to_canvas =
+		naxgc::Mat2D::translation(292.0, 820.0) * naxgc::Mat2D::scale(1036.0, 84.0);
+
+	// Mask quad at (260, 820) size (1100, 84) in canvas space, scaled by 0.5 around left edge (origin [0, 0])
+	const naxgc::Rect2D mask_bbox{260.0, 820.0, 1100.0, 84.0};
+	const naxgc::Mat2D mask_world =
+		naxgc::compute_layer_local_matrix(mask_bbox, {0.0, 0.0}, 0.0, 0.0, 0.5, 1.0, 0.0);
+	const naxgc::Mat2D mask_uv_to_canvas =
+		mask_world * naxgc::Mat2D::translation(260.0, 820.0) * naxgc::Mat2D::scale(1100.0, 84.0);
+
+	const auto inv_mask = mask_uv_to_canvas.inverted();
+	REQUIRE(inv_mask.has_value());
+
+	const naxgc::Mat2D layer_uv_to_mask_uv = (*inv_mask) * layer_uv_to_canvas;
+
+	// Layer left edge (u = 0 -> canvas x = 292) is inside mask [260 .. 810]
+	const auto [mu0, mv0] = layer_uv_to_mask_uv.apply(0.0, 0.5);
+	CHECK(mu0 == doctest::Approx((292.0 - 260.0) / 550.0));
+	CHECK(mv0 == doctest::Approx(0.5));
+
+	// Layer right edge (u = 1 -> canvas x = 1328) is outside mask -> mu > 1.0
+	const auto [mu1, mv1] = layer_uv_to_mask_uv.apply(1.0, 0.5);
+	CHECK(mu1 > 1.0);
+	CHECK(mv1 == doctest::Approx(0.5));
+
+	// Collapsed mask (scaleX = 0) yields singular matrix -> std::nullopt
+	const naxgc::Mat2D collapsed_world =
+		naxgc::compute_layer_local_matrix(mask_bbox, {0.0, 0.0}, 0.0, 0.0, 0.0, 1.0, 0.0);
+	const naxgc::Mat2D collapsed_uv_to_canvas =
+		collapsed_world * naxgc::Mat2D::translation(260.0, 820.0) * naxgc::Mat2D::scale(1100.0, 84.0);
+	CHECK(!collapsed_uv_to_canvas.inverted().has_value());
+}

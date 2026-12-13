@@ -46,8 +46,10 @@ public:
 	/**
 	 * Configures the renderer for a validated template, initializing SvgRasterizer and
 	 * TextRasterizer, populating `scene` rest bboxes, and resetting TextureCache.
+	 * Optional `prepared_svg` avoids re-parsing the SVG on the graphics thread.
 	 */
-	void set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &scene);
+	void set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &scene,
+			  std::shared_ptr<PreparedSvgData> prepared_svg = nullptr);
 
 	/**
 	 * Unloads the current template and frees all GPU textures.
@@ -75,28 +77,38 @@ private:
 	bool ensure_mask_effect_in_graphics();
 	void draw_slot_with_matrix(const LayerTextureSlot &slot, const Mat2D &canvas_to_output,
 				   const Mat2D &world_matrix, double opacity, bool linear_srgb);
-	void draw_masked_layer(const Scene &scene, std::size_t layer_index, uint32_t output_width,
-			       uint32_t output_height, const Mat2D &canvas_to_output, bool linear_srgb);
-	void draw_mask_composite(gs_texture_t *layer_tex, gs_texture_t *mask_tex, uint32_t width, uint32_t height,
-				 MaskMode mode, bool linear_srgb);
+	void draw_masked_layer(const Scene &scene, std::size_t layer_index, const Mat2D &canvas_to_output,
+			       bool linear_srgb);
 
 	std::shared_ptr<const LoadedTemplate> active_template_;
 	SvgRasterizer svg_rasterizer_;
 	TextRasterizer text_rasterizer_;
 	TextureCache texture_cache_;
 	TexrenderPool texrender_pool_;
+	std::vector<bool> layer_has_dynamic_content_;
 
 	bool implicit_bg_dirty_{false};
+	uint64_t last_font_registry_generation_{0};
 	double last_canvas_scale_x_{1.0};
 	double last_canvas_scale_y_{1.0};
 
 	gs_effect_t *layer_effect_{nullptr};
 	gs_eparam_t *image_param_{nullptr};
 	gs_eparam_t *opacity_param_{nullptr};
+	gs_technique_t *tech_layer_draw_{nullptr};
+	gs_technique_t *tech_layer_draw_srgb_{nullptr};
 
 	gs_effect_t *mask_effect_{nullptr};
 	gs_eparam_t *mask_image_param_{nullptr};
 	gs_eparam_t *mask_target_param_{nullptr};
+	gs_eparam_t *mask_uv_row0_param_{nullptr};
+	gs_eparam_t *mask_uv_row1_param_{nullptr};
+	gs_eparam_t *mask_layer_opacity_param_{nullptr};
+	gs_eparam_t *mask_opacity_param_{nullptr};
+	gs_technique_t *tech_mask_alpha_{nullptr};
+	gs_technique_t *tech_mask_alpha_srgb_{nullptr};
+	gs_technique_t *tech_mask_inverse_{nullptr};
+	gs_technique_t *tech_mask_inverse_srgb_{nullptr};
 };
 
 } // namespace naxgc

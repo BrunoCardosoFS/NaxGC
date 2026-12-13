@@ -19,8 +19,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "render/rasterizer_text.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <utility>
 
 #include <QByteArray>
@@ -108,56 +110,113 @@ QStringList wrap_text_into_lines(const QString &text, const QFont &font, double 
 	return out_lines;
 }
 
+uint64_t hash_font_bytes(const std::string &bytes) noexcept
+{
+	uint64_t h = 14695981039346656037ull;
+	for (unsigned char c : bytes) {
+		h ^= static_cast<uint64_t>(c);
+		h *= 1099511628211ull;
+	}
+	h ^= static_cast<uint64_t>(bytes.size());
+	h *= 1099511628211ull;
+	return h;
+}
+
+struct FontCacheKey {
+	uint64_t hash{0};
+	std::size_t size{0};
+
+	bool operator==(const FontCacheKey &other) const noexcept { return hash == other.hash && size == other.size; }
+};
+
+struct FontCacheKeyHash {
+	std::size_t operator()(const FontCacheKey &k) const noexcept
+	{
+		return static_cast<std::size_t>(k.hash ^ (k.size * 0x9e3779b97f4a7c15ull));
+	}
+};
+
+struct GlobalFontRegistry {
+	std::mutex mutex;
+	std::unordered_map<FontCacheKey, std::string, FontCacheKeyHash> hash_to_family;
+	std::atomic<uint64_t> generation{0};
+};
+
+GlobalFontRegistry &global_font_registry()
+{
+	static GlobalFontRegistry reg;
+	return reg;
+}
+
 } // namespace
 
 TextRasterizer::TextRasterizer(const LoadedTemplate &tpl)
 {
+	register_fonts_on_ui(tpl);
+	refresh_aliases_from_cache(tpl);
+}
+
+TextRasterizer TextRasterizer::from_cached_aliases(const LoadedTemplate &tpl)
+{
+	TextRasterizer rast;
+	rast.refresh_aliases_from_cache(tpl);
+	return rast;
+}
+
+bool TextRasterizer::register_fonts_on_ui(const LoadedTemplate &tpl)
+{
+	GlobalFontRegistry &reg = global_font_registry();
+	bool any_new = false;
+
 	for (const auto &font_data : tpl.font_files) {
 		if (font_data.bytes.empty()) {
 			continue;
 		}
+		const FontCacheKey key{hash_font_bytes(font_data.bytes), font_data.bytes.size()};
+		{
+			std::lock_guard<std::mutex> lock(reg.mutex);
+			if (reg.hash_to_family.find(key) != reg.hash_to_family.end()) {
+				continue;
+			}
+		}
+
 		const QByteArray raw(font_data.bytes.data(), static_cast<qsizetype>(font_data.bytes.size()));
 		const int id = QFontDatabase::addApplicationFontFromData(raw);
 		if (id != -1) {
-			registered_font_ids_.push_back(id);
 			const QStringList families = QFontDatabase::applicationFontFamilies(id);
-			if (!families.isEmpty() && !font_data.family.empty()) {
-				family_alias_to_real_.emplace(font_data.family, families.first().toStdString());
-			}
+			std::string real_family = !families.isEmpty() ? families.first().toStdString() : font_data.family;
+			std::lock_guard<std::mutex> lock(reg.mutex);
+			reg.hash_to_family.emplace(key, std::move(real_family));
+			any_new = true;
 		}
 	}
-}
 
-TextRasterizer::~TextRasterizer()
-{
-	unload_fonts();
-}
-
-TextRasterizer::TextRasterizer(TextRasterizer &&other) noexcept
-	: registered_font_ids_(std::move(other.registered_font_ids_)),
-	  family_alias_to_real_(std::move(other.family_alias_to_real_))
-{
-	other.registered_font_ids_.clear();
-}
-
-TextRasterizer &TextRasterizer::operator=(TextRasterizer &&other) noexcept
-{
-	if (this != &other) {
-		unload_fonts();
-		registered_font_ids_ = std::move(other.registered_font_ids_);
-		family_alias_to_real_ = std::move(other.family_alias_to_real_);
-		other.registered_font_ids_.clear();
+	if (any_new) {
+		reg.generation.fetch_add(1, std::memory_order_release);
 	}
-	return *this;
+	return any_new;
 }
 
-void TextRasterizer::unload_fonts() noexcept
+uint64_t TextRasterizer::font_registry_generation() noexcept
 {
-	for (int id : registered_font_ids_) {
-		QFontDatabase::removeApplicationFont(id);
-	}
-	registered_font_ids_.clear();
+	return global_font_registry().generation.load(std::memory_order_acquire);
+}
+
+void TextRasterizer::refresh_aliases_from_cache(const LoadedTemplate &tpl)
+{
 	family_alias_to_real_.clear();
+	GlobalFontRegistry &reg = global_font_registry();
+	std::lock_guard<std::mutex> lock(reg.mutex);
+	for (const auto &font_data : tpl.font_files) {
+		if (font_data.bytes.empty() || font_data.family.empty()) {
+			continue;
+		}
+		const FontCacheKey key{hash_font_bytes(font_data.bytes), font_data.bytes.size()};
+		auto it = reg.hash_to_family.find(key);
+		if (it != reg.hash_to_family.end() && !it->second.empty()) {
+			family_alias_to_real_[font_data.family] = it->second;
+		}
+	}
 }
 
 RasterizedBitmap TextRasterizer::rasterize_layer(const SceneLayer &layer, double canvas_scale_x,
@@ -206,16 +265,38 @@ RasterizedBitmap TextRasterizer::rasterize_layer(const SceneLayer &layer, double
 	if (layer.overflow == TextOverflow::Shrink) {
 		QString single_line = qtext;
 		single_line.replace(u'\n', u' ');
-		while (target_size > min_size) {
-			font = build_qfont(resolved_family, layer.weight, layer.italic, target_size,
-					   layer.letter_spacing);
-			const QFontMetricsF fm(font);
-			if (fm.horizontalAdvance(single_line) <= fw) {
-				break;
+		if (target_size > min_size) {
+			const QFontMetricsF fm_max(font);
+			if (fm_max.horizontalAdvance(single_line) > fw) {
+				const QFont min_font = build_qfont(resolved_family, layer.weight, layer.italic,
+								   min_size, layer.letter_spacing);
+				const QFontMetricsF fm_min(min_font);
+				if (fm_min.horizontalAdvance(single_line) > fw) {
+					target_size = min_size;
+					font = min_font;
+				} else {
+					double lo = min_size;
+					double hi = target_size;
+					for (int iter = 0; iter < 8 && (hi - lo) > 0.5; ++iter) {
+						const double mid = 0.5 * (lo + hi);
+						const QFont test_font = build_qfont(resolved_family, layer.weight,
+										    layer.italic, mid,
+										    layer.letter_spacing);
+						const QFontMetricsF fm_mid(test_font);
+						if (fm_mid.horizontalAdvance(single_line) <= fw) {
+							lo = mid;
+						} else {
+							hi = mid;
+						}
+					}
+					target_size = std::floor(lo);
+					target_size = std::clamp(target_size, min_size,
+								 std::max(1.0, layer.props.size.effective()));
+					font = build_qfont(resolved_family, layer.weight, layer.italic,
+							   target_size, layer.letter_spacing);
+				}
 			}
-			target_size = std::max(min_size, target_size - 1.0);
 		}
-		font = build_qfont(resolved_family, layer.weight, layer.italic, target_size, layer.letter_spacing);
 		lines.append(single_line);
 	} else if (layer.overflow == TextOverflow::Ellipsis) {
 		QString single_line = qtext;
@@ -294,9 +375,14 @@ RasterizedBitmap TextRasterizer::rasterize_layer(const SceneLayer &layer, double
 
 	const std::size_t row_bytes = static_cast<std::size_t>(bmp_w) * 4u;
 	out.bgra_premultiplied.resize(row_bytes * static_cast<std::size_t>(bmp_h));
-	for (uint32_t y = 0; y < bmp_h; ++y) {
-		std::memcpy(out.bgra_premultiplied.data() + static_cast<std::size_t>(y) * row_bytes,
-			    image.constScanLine(static_cast<int>(y)), row_bytes);
+	if (image.bytesPerLine() == static_cast<qsizetype>(row_bytes)) {
+		std::memcpy(out.bgra_premultiplied.data(), image.constBits(),
+			    row_bytes * static_cast<std::size_t>(bmp_h));
+	} else {
+		for (uint32_t y = 0; y < bmp_h; ++y) {
+			std::memcpy(out.bgra_premultiplied.data() + static_cast<std::size_t>(y) * row_bytes,
+				    image.constScanLine(static_cast<int>(y)), row_bytes);
+		}
 	}
 	out.width = bmp_w;
 	out.height = bmp_h;

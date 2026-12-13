@@ -84,7 +84,7 @@ void TextureCache::clear() noexcept
 	implicit_background_ = LayerTextureSlot{};
 }
 
-void TextureCache::upload_to_slot_in_graphics(LayerTextureSlot &slot, const RasterizedBitmap &bmp)
+void TextureCache::upload_to_slot_in_graphics(LayerTextureSlot &slot, const RasterizedBitmap &bmp, bool dynamic)
 {
 	slot.canvas_rect = bmp.canvas_rect;
 	if (bmp.empty()) {
@@ -95,44 +95,48 @@ void TextureCache::upload_to_slot_in_graphics(LayerTextureSlot &slot, const Rast
 		slot.width = 0;
 		slot.height = 0;
 		slot.has_content = false;
+		slot.is_dynamic = false;
 		return;
 	}
 
-	if (slot.texture != nullptr && slot.width == bmp.width && slot.height == bmp.height) {
+	if (slot.texture != nullptr && slot.is_dynamic && slot.width == bmp.width && slot.height == bmp.height) {
 		gs_texture_set_image(slot.texture, bmp.bgra_premultiplied.data(), bmp.width * 4u, false);
 		slot.has_content = true;
 		return;
 	}
 
+	const bool use_dynamic = dynamic || (slot.texture != nullptr);
 	if (slot.texture != nullptr) {
 		gs_texture_destroy(slot.texture);
 		slot.texture = nullptr;
 	}
 
 	const uint8_t *data_ptr = bmp.bgra_premultiplied.data();
-	slot.texture = gs_texture_create(bmp.width, bmp.height, GS_BGRA, 1, &data_ptr, GS_DYNAMIC);
+	slot.texture = gs_texture_create(bmp.width, bmp.height, GS_BGRA, 1, &data_ptr, use_dynamic ? GS_DYNAMIC : 0);
 	if (slot.texture != nullptr) {
 		slot.width = bmp.width;
 		slot.height = bmp.height;
 		slot.has_content = true;
+		slot.is_dynamic = use_dynamic;
 	} else {
 		slot.width = 0;
 		slot.height = 0;
 		slot.has_content = false;
+		slot.is_dynamic = false;
 	}
 }
 
-void TextureCache::upload_in_graphics(std::size_t layer_index, const RasterizedBitmap &bmp)
+void TextureCache::upload_in_graphics(std::size_t layer_index, const RasterizedBitmap &bmp, bool dynamic)
 {
 	if (layer_index >= slots_.size()) {
 		return;
 	}
-	upload_to_slot_in_graphics(slots_[layer_index], bmp);
+	upload_to_slot_in_graphics(slots_[layer_index], bmp, dynamic);
 }
 
 void TextureCache::upload_implicit_background_in_graphics(const RasterizedBitmap &bmp)
 {
-	upload_to_slot_in_graphics(implicit_background_, bmp);
+	upload_to_slot_in_graphics(implicit_background_, bmp, false);
 }
 
 const LayerTextureSlot *TextureCache::get(std::size_t layer_index) const noexcept

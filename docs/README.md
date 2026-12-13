@@ -45,6 +45,7 @@ Ponto de entrada. Se é a primeira vez: leia [Visão geral da arquitetura](archi
 - [testing.md](guides/testing.md)
 - [authoring-templates.md](guides/authoring-templates.md)
 - [svg-conventions.md](guides/svg-conventions.md)
+- [websocket-integration.md](guides/websocket-integration.md)
 - [debugging-and-performance.md](guides/debugging-and-performance.md)
 - [contributing.md](guides/contributing.md)
 

@@ -1,6 +1,6 @@
 # Organização do código-fonte
 
-Estrutura de `src/` (`core`, `render`, `obs` e `ui` implementados; `ws` previsto no marco M7). Nomes de pastas e namespaces: `naxgc::<módulo>`.
+Estrutura de `src/` (`core`, `render`, `obs`, `ui` e `ws` implementados). Nomes de pastas e namespaces: `naxgc::<módulo>`.
 
 ```
 src/
@@ -27,13 +27,16 @@ src/
 │   ├── collapsible_section.cpp  # seções colapsáveis em 1–3 colunas
 │   ├── control_factory.cpp      # um widget por tipo de controle
 │   └── instance_selector.cpp
-└── ws/                          # (M7) vendor API do obs-websocket
-    ├── vendor.cpp
-    └── requests.cpp
+├── ws/                          # vendor API do obs-websocket
+│   ├── ws_protocol.cpp          # protocolo JSON puro e serialização de eventos (testável sem OBS)
+│   ├── obs_data_json.cpp        # conversão obs_data_t <-> nlohmann::json
+│   ├── requests.cpp             # adapter SourceRegistry <-> WsSourceHost + handlers
+│   └── vendor.cpp               # ciclo de vida do vendor 'naxgc' + WsEventRelay assíncrono
 tests/
 ├── test_main.cpp
-├── core/                        # animator, easing, engine, manifest, rasterizer, scene, mask, golden
+├── core/                        # animator, easing, engine, manifest, rasterizer, scene, mask, golden, perf
 ├── ui/                          # control_factory e seções colapsáveis
+├── ws/                          # ws_protocol_test (testes do contrato JSON e eventos sem OBS)
 └── fixtures/manifests/{valid,invalid}/
 schemas/manifest.schema.json
 ```

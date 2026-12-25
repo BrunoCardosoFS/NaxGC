@@ -37,6 +37,7 @@ class QVBoxLayout;
 
 namespace naxgc::ui {
 
+class CollapsibleSection;
 class InstanceSelector;
 
 class NaxgcDock : public QWidget {
@@ -63,6 +64,7 @@ private:
 	void update_warning_banner(const std::vector<Diagnostic> &warnings);
 	void clear_panel_bindings();
 
+	CollapsibleSection *header_section_{nullptr};
 	InstanceSelector *selector_{nullptr};
 	QPushButton *reload_btn_{nullptr};
 	QPushButton *properties_btn_{nullptr};
@@ -70,9 +72,16 @@ private:
 	QLabel *template_title_label_{nullptr};
 
 	QFrame *error_banner_{nullptr};
+	QLabel *error_title_label_{nullptr};
+	QPushButton *error_copy_btn_{nullptr};
 	QLabel *error_label_{nullptr};
+	QString last_error_text_;
+
 	QFrame *warning_banner_{nullptr};
+	QLabel *warning_title_label_{nullptr};
+	QPushButton *warning_copy_btn_{nullptr};
 	QLabel *warning_label_{nullptr};
+	QString last_warning_text_;
 
 	QScrollArea *scroll_area_{nullptr};
 	QWidget *body_host_{nullptr};

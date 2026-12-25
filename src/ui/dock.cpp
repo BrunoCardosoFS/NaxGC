@@ -23,7 +23,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 
+#include <QClipboard>
+#include <QFontDatabase>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMetaObject>
@@ -32,6 +35,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
+#include "ui/collapsible_section.hpp"
 #include "ui/instance_selector.hpp"
 
 namespace naxgc::ui {
@@ -46,11 +50,14 @@ QString to_qstring(const std::string &s)
 	return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
 }
 
-QString format_diagnostics(const QString &heading, const std::vector<Diagnostic> &diags)
+QString format_diagnostics_list(const std::vector<Diagnostic> &diags)
 {
-	QString text = heading;
-	for (const auto &d : diags) {
-		text += QStringLiteral("\n• ") + to_qstring(d.format());
+	QString text;
+	for (std::size_t i = 0; i < diags.size(); ++i) {
+		if (i > 0) {
+			text += QLatin1Char('\n');
+		}
+		text += QStringLiteral("• ") + to_qstring(diags[i].format());
 	}
 	return text;
 }
@@ -127,68 +134,117 @@ NaxgcDock::NaxgcDock(QWidget *parent) : QWidget(parent), event_relay_(std::make_
 	root->setContentsMargins(8, 8, 8, 8);
 	root->setSpacing(6);
 
+	// Collapsible top header section ("NaxGC") containing instance selector, Reload, Properties, title & Reset
+	header_section_ = new CollapsibleSection(QStringLiteral("NaxGC"), 1, true, this);
+	auto *header_content = new QWidget(header_section_);
+	auto *header_layout = new QVBoxLayout(header_content);
+	header_layout->setContentsMargins(0, 0, 0, 0);
+	header_layout->setSpacing(6);
+
 	// Top bar: Instance Selector + Reload + Properties
 	auto *top_bar = new QHBoxLayout();
 	top_bar->setContentsMargins(0, 0, 0, 0);
 	top_bar->setSpacing(4);
 
-	selector_ = new InstanceSelector(this);
-	reload_btn_ = new QPushButton(QStringLiteral("Reload"), this);
+	selector_ = new InstanceSelector(header_content);
+	reload_btn_ = new QPushButton(QStringLiteral("Reload"), header_content);
 	reload_btn_->setToolTip(QStringLiteral("Reload active template from disk"));
-	properties_btn_ = new QPushButton(QStringLiteral("Properties"), this);
+	properties_btn_ = new QPushButton(QStringLiteral("Properties"), header_content);
 	properties_btn_->setToolTip(QStringLiteral("Open OBS source properties"));
 
 	top_bar->addWidget(selector_, 1);
 	top_bar->addWidget(reload_btn_, 0);
 	top_bar->addWidget(properties_btn_, 0);
-	root->addLayout(top_bar);
+	header_layout->addLayout(top_bar);
 
 	// Template title row + Reset button
 	auto *title_bar = new QHBoxLayout();
 	title_bar->setContentsMargins(0, 0, 0, 0);
 	title_bar->setSpacing(4);
 
-	template_title_label_ = new QLabel(this);
+	template_title_label_ = new QLabel(header_content);
 	template_title_label_->setStyleSheet(QStringLiteral("QLabel { font-weight: 600; padding: 2px 0; }"));
 	template_title_label_->setWordWrap(true);
 
-	reset_btn_ = new QPushButton(QStringLiteral("Reset"), this);
+	reset_btn_ = new QPushButton(QStringLiteral("Reset"), header_content);
 	reset_btn_->setToolTip(QStringLiteral("Reset controls to template defaults"));
 	reset_btn_->setVisible(false);
 	reset_btn_->setEnabled(false);
 
 	title_bar->addWidget(template_title_label_, 1);
 	title_bar->addWidget(reset_btn_, 0);
-	root->addLayout(title_bar);
+	header_layout->addLayout(title_bar);
+
+	header_section_->add_control_widget(header_content, true);
+	root->addWidget(header_section_);
+
+	auto build_diagnostic_banner = [this](QFrame *&banner, QLabel *&title_lbl, QPushButton *&copy_btn,
+					      QLabel *&body_lbl, const QString &frame_style, int max_scroll_height,
+					      const QString &copy_tooltip) {
+		banner = new QFrame(this);
+		banner->setFrameShape(QFrame::StyledPanel);
+		banner->setStyleSheet(frame_style);
+		auto *lay = new QVBoxLayout(banner);
+		lay->setContentsMargins(6, 6, 6, 6);
+		lay->setSpacing(4);
+
+		auto *hdr = new QHBoxLayout();
+		hdr->setContentsMargins(0, 0, 0, 0);
+		hdr->setSpacing(4);
+
+		title_lbl = new QLabel(banner);
+		title_lbl->setStyleSheet(QStringLiteral("QLabel { font-weight: 600; background: transparent; }"));
+		copy_btn = new QPushButton(QStringLiteral("Copy"), banner);
+		copy_btn->setToolTip(copy_tooltip);
+		copy_btn->setCursor(Qt::PointingHandCursor);
+		copy_btn->setStyleSheet(QStringLiteral("QPushButton { padding: 1px 8px; font-size: 11px; }"));
+		hdr->addWidget(title_lbl, 1);
+		hdr->addWidget(copy_btn, 0);
+		lay->addLayout(hdr);
+
+		auto *scroll = new QScrollArea(banner);
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		scroll->setMaximumHeight(max_scroll_height);
+		scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; }"));
+		scroll->viewport()->setAutoFillBackground(false);
+
+		body_lbl = new QLabel(scroll);
+		body_lbl->setWordWrap(true);
+		body_lbl->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+		body_lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		body_lbl->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+		body_lbl->setStyleSheet(QStringLiteral("QLabel { background: transparent; font-size: 11px; }"));
+		scroll->setWidget(body_lbl);
+
+		lay->addWidget(scroll);
+		banner->setVisible(false);
+	};
 
 	// Error banner
-	error_banner_ = new QFrame(this);
-	error_banner_->setFrameShape(QFrame::StyledPanel);
-	error_banner_->setStyleSheet(
+	build_diagnostic_banner(
+		error_banner_, error_title_label_, error_copy_btn_, error_label_,
 		QStringLiteral("QFrame { background-color: rgba(201, 60, 55, 0.18); border: 1px solid #c93c37; "
-			       "border-radius: 4px; padding: 6px; }"));
-	auto *err_layout = new QVBoxLayout(error_banner_);
-	err_layout->setContentsMargins(4, 4, 4, 4);
-	error_label_ = new QLabel(error_banner_);
-	error_label_->setWordWrap(true);
-	error_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	err_layout->addWidget(error_label_);
-	error_banner_->setVisible(false);
+			       "border-radius: 4px; }"),
+		150, QStringLiteral("Copy validation errors to clipboard"));
+	connect(error_copy_btn_, &QPushButton::clicked, this, [this]() {
+		if (QClipboard *cb = QGuiApplication::clipboard()) {
+			cb->setText(last_error_text_);
+		}
+	});
 	root->addWidget(error_banner_);
 
 	// Warning banner
-	warning_banner_ = new QFrame(this);
-	warning_banner_->setFrameShape(QFrame::StyledPanel);
-	warning_banner_->setStyleSheet(
+	build_diagnostic_banner(
+		warning_banner_, warning_title_label_, warning_copy_btn_, warning_label_,
 		QStringLiteral("QFrame { background-color: rgba(210, 153, 34, 0.18); border: 1px solid #d29922; "
-			       "border-radius: 4px; padding: 6px; }"));
-	auto *warn_layout = new QVBoxLayout(warning_banner_);
-	warn_layout->setContentsMargins(4, 4, 4, 4);
-	warning_label_ = new QLabel(warning_banner_);
-	warning_label_->setWordWrap(true);
-	warning_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	warn_layout->addWidget(warning_label_);
-	warning_banner_->setVisible(false);
+			       "border-radius: 4px; }"),
+		100, QStringLiteral("Copy validation warnings to clipboard"));
+	connect(warning_copy_btn_, &QPushButton::clicked, this, [this]() {
+		if (QClipboard *cb = QGuiApplication::clipboard()) {
+			cb->setText(last_warning_text_);
+		}
+	});
 	root->addWidget(warning_banner_);
 
 	// Scrollable panel body
@@ -356,11 +412,16 @@ void NaxgcDock::update_error_banner(const std::vector<Diagnostic> &errors)
 {
 	if (errors.empty()) {
 		error_banner_->setVisible(false);
+		error_title_label_->clear();
 		error_label_->clear();
+		last_error_text_.clear();
 		return;
 	}
-	error_label_->setText(
-		format_diagnostics(QStringLiteral("Template validation error (%1):").arg(errors.size()), errors));
+	const QString heading = QStringLiteral("Template validation error (%1):").arg(errors.size());
+	const QString list = format_diagnostics_list(errors);
+	error_title_label_->setText(heading);
+	error_label_->setText(list);
+	last_error_text_ = heading + QLatin1Char('\n') + list;
 	error_banner_->setVisible(true);
 }
 
@@ -368,10 +429,16 @@ void NaxgcDock::update_warning_banner(const std::vector<Diagnostic> &warnings)
 {
 	if (warnings.empty()) {
 		warning_banner_->setVisible(false);
+		warning_title_label_->clear();
 		warning_label_->clear();
+		last_warning_text_.clear();
 		return;
 	}
-	warning_label_->setText(format_diagnostics(QStringLiteral("Warnings (%1):").arg(warnings.size()), warnings));
+	const QString heading = QStringLiteral("Warnings (%1):").arg(warnings.size());
+	const QString list = format_diagnostics_list(warnings);
+	warning_title_label_->setText(heading);
+	warning_label_->setText(list);
+	last_warning_text_ = heading + QLatin1Char('\n') + list;
 	warning_banner_->setVisible(true);
 }
 

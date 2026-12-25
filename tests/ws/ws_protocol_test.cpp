@@ -533,6 +533,8 @@ TEST_CASE("WsDispatcher load_template enforces allowlist (NXG-R020) and serializ
 				CHECK(ser.data["errors"][0].contains("code"));
 				CHECK(ser.data["errors"][0].contains("path"));
 				CHECK(ser.data["errors"][0].contains("message"));
+				CHECK(ser.data["errors"][0].contains("line"));
+				CHECK(ser.data["errors"][0].contains("column"));
 				saw_err = true;
 			}
 		}
@@ -573,14 +575,16 @@ TEST_CASE("serialize_engine_event handles all event variants compatibly with obs
 	}
 	{
 		const auto ser = serialize_engine_event(
-			"GC",
-			TemplateLoadedEvent{"tpl.id",
-					    "Tpl Name",
-					    1,
-					    {Diagnostic{DiagnosticSeverity::Warning, "NXG-W001", "meta", "warn"}}});
+			"GC", TemplateLoadedEvent{
+				      "tpl.id",
+				      "Tpl Name",
+				      1,
+				      {Diagnostic{DiagnosticSeverity::Warning, "NXG-W001", "meta", "warn", 12, 5}}});
 		assert_obs_data_compatible(ser.data);
 		CHECK(ser.event_type == "template_loaded");
 		CHECK(ser.data["warnings"].size() == 1);
+		CHECK(ser.data["warnings"][0]["line"] == 12);
+		CHECK(ser.data["warnings"][0]["column"] == 5);
 	}
 	{
 		const auto ser = serialize_engine_event(
@@ -588,5 +592,7 @@ TEST_CASE("serialize_engine_event handles all event variants compatibly with obs
 		assert_obs_data_compatible(ser.data);
 		CHECK(ser.event_type == "template_error");
 		CHECK(ser.data["errors"].size() == 1);
+		CHECK_FALSE(ser.data["errors"][0].contains("line"));
+		CHECK_FALSE(ser.data["errors"][0].contains("column"));
 	}
 }

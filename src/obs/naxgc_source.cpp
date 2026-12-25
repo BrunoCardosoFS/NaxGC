@@ -18,7 +18,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "naxgc_source.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -43,6 +45,156 @@ namespace {
 
 constexpr uint32_t kDefaultWidth = 1920;
 constexpr uint32_t kDefaultHeight = 1080;
+
+const char *change_origin_label(ChangeOrigin origin) noexcept
+{
+	switch (origin) {
+	case ChangeOrigin::Ui:
+		return "ui";
+	case ChangeOrigin::WebSocket:
+		return "ws";
+	case ChangeOrigin::Action:
+		return "action";
+	case ChangeOrigin::State:
+		return "state";
+	case ChangeOrigin::Hotkey:
+		return "hotkey";
+	case ChangeOrigin::System:
+		return "system";
+	}
+	return "system";
+}
+
+const char *layer_type_label(LayerType type) noexcept
+{
+	switch (type) {
+	case LayerType::Svg:
+		return "svg";
+	case LayerType::Text:
+		return "text";
+	case LayerType::Image:
+		return "image";
+	}
+	return "unknown";
+}
+
+class PerfAccumulator {
+public:
+	void reset() noexcept
+	{
+		has_published_ = false;
+		window_start_ = std::chrono::steady_clock::time_point{};
+		tick_count_ = 0;
+		tick_dt_sum_ = 0.0;
+		tick_ms_sum_ = 0.0;
+		tick_ms_max_ = 0.0;
+		render_count_ = 0;
+		render_ms_sum_ = 0.0;
+		render_ms_max_ = 0.0;
+		rerasters_window_ = 0;
+		total_rerasters_ = 0;
+		pub_fps_ = 0.0;
+		pub_tick_avg_ms_ = 0.0;
+		pub_tick_max_ms_ = 0.0;
+		pub_render_avg_ms_ = 0.0;
+		pub_render_max_ms_ = 0.0;
+		pub_rerasters_per_sec_ = 0.0;
+	}
+
+	void record_tick(float dt_seconds, double tick_ms) noexcept
+	{
+		if (window_start_.time_since_epoch().count() == 0) {
+			window_start_ = std::chrono::steady_clock::now();
+		}
+		++tick_count_;
+		tick_dt_sum_ += static_cast<double>(std::max(0.0f, dt_seconds));
+		tick_ms_sum_ += tick_ms;
+		tick_ms_max_ = std::max(tick_ms_max_, tick_ms);
+	}
+
+	void record_render(double render_ms, std::size_t rerastered_count) noexcept
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if (window_start_.time_since_epoch().count() == 0) {
+			window_start_ = now;
+		}
+		++render_count_;
+		render_ms_sum_ += render_ms;
+		render_ms_max_ = std::max(render_ms_max_, render_ms);
+		rerasters_window_ += rerastered_count;
+		total_rerasters_ += rerastered_count;
+
+		const double elapsed_s = std::chrono::duration<double>(now - window_start_).count();
+		if (elapsed_s >= 1.0) {
+			pub_fps_ = (tick_dt_sum_ > 1e-6) ? (static_cast<double>(tick_count_) / tick_dt_sum_) : 0.0;
+			pub_tick_avg_ms_ = (tick_count_ > 0) ? (tick_ms_sum_ / static_cast<double>(tick_count_)) : 0.0;
+			pub_tick_max_ms_ = tick_ms_max_;
+			pub_render_avg_ms_ = (render_count_ > 0) ? (render_ms_sum_ / static_cast<double>(render_count_))
+								 : 0.0;
+			pub_render_max_ms_ = render_ms_max_;
+			pub_rerasters_per_sec_ = static_cast<double>(rerasters_window_) / elapsed_s;
+			has_published_ = true;
+
+			window_start_ = now;
+			tick_count_ = 0;
+			tick_dt_sum_ = 0.0;
+			tick_ms_sum_ = 0.0;
+			tick_ms_max_ = 0.0;
+			render_count_ = 0;
+			render_ms_sum_ = 0.0;
+			render_ms_max_ = 0.0;
+			rerasters_window_ = 0;
+		}
+	}
+
+	void fill_metrics(DebugFrameMetrics &out) const noexcept
+	{
+		if (has_published_) {
+			out.animator_fps = pub_fps_;
+			out.tick_avg_ms = pub_tick_avg_ms_;
+			out.tick_max_ms = pub_tick_max_ms_;
+			out.render_avg_ms = pub_render_avg_ms_;
+			out.render_max_ms = pub_render_max_ms_;
+			out.rerasters_per_sec = pub_rerasters_per_sec_;
+		} else {
+			out.animator_fps = (tick_dt_sum_ > 1e-6) ? (static_cast<double>(tick_count_) / tick_dt_sum_)
+								 : 0.0;
+			out.tick_avg_ms = (tick_count_ > 0) ? (tick_ms_sum_ / static_cast<double>(tick_count_)) : 0.0;
+			out.tick_max_ms = tick_ms_max_;
+			out.render_avg_ms = (render_count_ > 0) ? (render_ms_sum_ / static_cast<double>(render_count_))
+								: 0.0;
+			out.render_max_ms = render_ms_max_;
+			const double elapsed_s = (window_start_.time_since_epoch().count() == 0)
+							 ? 0.0
+							 : std::chrono::duration<double>(
+								   std::chrono::steady_clock::now() - window_start_)
+								   .count();
+			out.rerasters_per_sec =
+				(elapsed_s > 0.05) ? (static_cast<double>(rerasters_window_) / elapsed_s) : 0.0;
+		}
+		out.total_rerasters = total_rerasters_;
+	}
+
+private:
+	bool has_published_{false};
+	std::chrono::steady_clock::time_point window_start_{};
+	uint64_t tick_count_{0};
+	double tick_dt_sum_{0.0};
+	double tick_ms_sum_{0.0};
+	double tick_ms_max_{0.0};
+	uint64_t render_count_{0};
+	double render_ms_sum_{0.0};
+	double render_ms_max_{0.0};
+	uint64_t rerasters_window_{0};
+	uint64_t total_rerasters_{0};
+
+	double pub_fps_{0.0};
+	double pub_tick_avg_ms_{0.0};
+	double pub_tick_max_ms_{0.0};
+	double pub_render_avg_ms_{0.0};
+	double pub_render_max_ms_{0.0};
+	double pub_rerasters_per_sec_{0.0};
+};
 
 struct StatusSummary {
 	std::string text;
@@ -106,6 +258,7 @@ struct SourceSharedState {
 	std::atomic<bool> persist_sync_scheduled{false};
 	std::atomic<bool> status_sync_scheduled{false};
 	std::atomic<bool> template_path_sync_scheduled{false};
+	std::atomic<bool> verbose_logging{false};
 
 	~SourceSharedState()
 	{
@@ -229,6 +382,24 @@ public:
 						handle_template_error(ev);
 					} else if constexpr (std::is_same_v<T, StateChangedEvent>) {
 						handle_state_changed(ev);
+					} else if constexpr (std::is_same_v<T, ClipStartedEvent>) {
+						if (shared_->verbose_logging.load(std::memory_order_relaxed)) {
+							if (ev.parent.has_value()) {
+								blog(LOG_INFO,
+								     "[NaxGC][Verbose] Clip started: '%s' (parent='%s')",
+								     ev.clip.c_str(), ev.parent->c_str());
+							} else {
+								blog(LOG_INFO, "[NaxGC][Verbose] Clip started: '%s'",
+								     ev.clip.c_str());
+							}
+						}
+					} else if constexpr (std::is_same_v<T, ClipFinishedEvent>) {
+						if (shared_->verbose_logging.load(std::memory_order_relaxed)) {
+							blog(LOG_INFO, "[NaxGC][Verbose] Clip finished: '%s' (%s)",
+							     ev.clip.c_str(),
+							     ev.reason == ClipFinishReason::Stopped ? "stopped"
+												    : "end");
+						}
 					}
 				},
 				event);
@@ -286,6 +457,10 @@ private:
 			blog(LOG_INFO, "[NaxGC] Template loaded: '%s' (id=%s, canvas=%ux%u, layers=%zu, clips=%zu)",
 			     m.meta.name.c_str(), m.meta.id.c_str(), m.canvas.width, m.canvas.height, m.layers.size(),
 			     m.animations.size());
+			if (shared_->verbose_logging.load(std::memory_order_relaxed)) {
+				blog(LOG_INFO, "[NaxGC][Verbose] Template generation=%llu active (warnings=%zu)",
+				     static_cast<unsigned long long>(ev.generation), ev.warnings.size());
+			}
 		}
 
 		auto *task = new UiSyncTask{shared_, tpl, true, true, true, true};
@@ -330,6 +505,10 @@ private:
 
 	void handle_state_changed(const StateChangedEvent &ev)
 	{
+		if (shared_->verbose_logging.load(std::memory_order_relaxed)) {
+			blog(LOG_INFO, "[NaxGC][Verbose] State changed: key='%s' path='%s' origin=%s", ev.key.c_str(),
+			     ev.path.c_str(), change_origin_label(ev.origin));
+		}
 		if (ev.key.empty() || !shared_->engine) {
 			return;
 		}
@@ -366,16 +545,21 @@ struct NaxgcSource {
 	std::atomic<uint32_t> height{kDefaultHeight};
 	std::string template_path;
 	std::atomic<bool> reset_on_show{false};
+	std::atomic<bool> debug_overlay{false};
+	bool debug_overlay_was_active_{false};
 
 	std::shared_ptr<SourceSharedState> shared;
 	std::unique_ptr<SourceEngineSink> event_sink;
 	Renderer renderer;
+	PerfAccumulator perf_;
+	std::vector<ActiveClipDebugInfo> active_clips_scratch_;
 
 	explicit NaxgcSource(obs_source_t *src) : source(src), shared(std::make_shared<SourceSharedState>())
 	{
 		shared->weak_source = obs_source_get_weak_source(src);
 		shared->engine = std::make_shared<Engine>();
 		event_sink = std::make_unique<SourceEngineSink>(shared);
+		active_clips_scratch_.reserve(32);
 	}
 };
 
@@ -410,6 +594,8 @@ static void naxgc_source_get_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "width", static_cast<long long>(kDefaultWidth));
 	obs_data_set_default_int(settings, "height", static_cast<long long>(kDefaultHeight));
 	obs_data_set_default_bool(settings, "reset_on_show", false);
+	obs_data_set_default_bool(settings, "debug_overlay", false);
+	obs_data_set_default_bool(settings, "verbose_logging", false);
 }
 
 static bool on_template_path_modified(void *priv, obs_properties_t *props, obs_property_t *property,
@@ -482,6 +668,8 @@ static obs_properties_t *naxgc_source_get_properties(void *data)
 		obs_properties_add_int(props, "width", "Width", 100, 7680, 1);
 		obs_properties_add_int(props, "height", "Height", 100, 4320, 1);
 		obs_properties_add_bool(props, "reset_on_show", "Reset animation on show");
+		obs_properties_add_bool(props, "debug_overlay", "Show debug overlay");
+		obs_properties_add_bool(props, "verbose_logging", "Verbose logging");
 	} catch (const std::exception &ex) {
 		blog(LOG_ERROR, "[NaxGC] Exception in get_properties: %s", ex.what());
 	} catch (...) {
@@ -507,9 +695,13 @@ static void naxgc_source_update(void *data, obs_data_t *settings)
 		const uint32_t new_w = (w > 0) ? w : kDefaultWidth;
 		const uint32_t new_h = (h > 0) ? h : kDefaultHeight;
 		const bool new_reset = obs_data_get_bool(settings, "reset_on_show");
+		const bool new_debug_overlay = obs_data_get_bool(settings, "debug_overlay");
+		const bool new_verbose = obs_data_get_bool(settings, "verbose_logging");
 		context->width.store(new_w, std::memory_order_relaxed);
 		context->height.store(new_h, std::memory_order_relaxed);
 		context->reset_on_show.store(new_reset, std::memory_order_relaxed);
+		context->debug_overlay.store(new_debug_overlay, std::memory_order_relaxed);
+		context->shared->verbose_logging.store(new_verbose, std::memory_order_relaxed);
 
 		if (context->shared->registry_record) {
 			SourceRegistry::instance().update_template_path(context->shared->registry_record->instance_id,
@@ -553,8 +745,10 @@ static void naxgc_source_update(void *data, obs_data_t *settings)
 			}
 		}
 
-		blog(LOG_INFO, "[NaxGC] Source updated: %ux%u, template='%s', reset_on_show=%s", new_w, new_h,
-		     context->template_path.c_str(), new_reset ? "true" : "false");
+		blog(LOG_INFO,
+		     "[NaxGC] Source updated: %ux%u, template='%s', reset_on_show=%s, debug_overlay=%s, verbose=%s",
+		     new_w, new_h, context->template_path.c_str(), new_reset ? "true" : "false",
+		     new_debug_overlay ? "true" : "false", new_verbose ? "true" : "false");
 	} catch (const std::exception &ex) {
 		blog(LOG_ERROR, "[NaxGC] Exception in source update: %s", ex.what());
 	} catch (...) {
@@ -599,6 +793,16 @@ static void *naxgc_source_create(obs_data_t *settings, obs_source_t *source)
 		}
 
 		NaxgcSource *raw_ctx = context.get();
+		std::weak_ptr<SourceSharedState> weak_shared_for_log = context->shared;
+		context->renderer.set_reraster_log_callback([weak_shared_for_log](const SceneLayer &layer,
+										  uint32_t tex_w, uint32_t tex_h,
+										  double elapsed_ms) {
+			auto shared = weak_shared_for_log.lock();
+			if (shared && shared->verbose_logging.load(std::memory_order_relaxed)) {
+				blog(LOG_INFO, "[NaxGC][Verbose] Re-rasterized layer '%s' (%s, %ux%u px, %.2f ms)",
+				     layer.name.c_str(), layer_type_label(layer.type), tex_w, tex_h, elapsed_ms);
+			}
+		});
 		context->shared->engine->set_template_prepare_hook(
 			[](const LoadedTemplate &tpl) -> std::shared_ptr<void> { return SvgRasterizer::prepare(tpl); });
 		context->shared->engine->set_template_applied_hook([raw_ctx](std::shared_ptr<const LoadedTemplate> tpl,
@@ -710,6 +914,7 @@ static void naxgc_source_destroy(void *data)
 			context->shared->hotkeys.clear();
 		}
 
+		context->renderer.set_reraster_log_callback(nullptr);
 		context->renderer.clear();
 		blog(LOG_INFO, "[NaxGC] Source destroyed");
 		delete context;
@@ -764,7 +969,16 @@ static void naxgc_source_video_tick(void *data, float seconds)
 			return;
 		}
 
-		context->shared->engine->tick(seconds);
+		const bool measure_perf = context->debug_overlay.load(std::memory_order_relaxed);
+		if (measure_perf) {
+			const auto t0 = std::chrono::steady_clock::now();
+			context->shared->engine->tick(seconds);
+			const auto t1 = std::chrono::steady_clock::now();
+			const double tick_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+			context->perf_.record_tick(seconds, tick_ms);
+		} else {
+			context->shared->engine->tick(seconds);
+		}
 	} catch (const std::exception &ex) {
 		blog(LOG_ERROR, "[NaxGC] Exception in video_tick: %s", ex.what());
 	} catch (...) {
@@ -781,9 +995,43 @@ static void naxgc_source_video_render(void *data, gs_effect_t *effect)
 			return;
 		}
 
-		context->renderer.render(context->shared->engine->scene(),
-					 context->width.load(std::memory_order_relaxed),
-					 context->height.load(std::memory_order_relaxed));
+		const uint32_t out_w = context->width.load(std::memory_order_relaxed);
+		const uint32_t out_h = context->height.load(std::memory_order_relaxed);
+		const bool show_debug = context->debug_overlay.load(std::memory_order_relaxed);
+		const bool verbose = context->shared->verbose_logging.load(std::memory_order_relaxed);
+
+		if (show_debug) {
+			const auto t0 = std::chrono::steady_clock::now();
+			context->renderer.render(context->shared->engine->scene(), out_w, out_h, verbose);
+			const auto t1 = std::chrono::steady_clock::now();
+			const double render_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+			context->perf_.record_render(render_ms, context->renderer.last_frame_reraster_count());
+			context->shared->engine->animator().collect_active_clips_debug(context->active_clips_scratch_);
+
+			DebugFrameMetrics metrics;
+			context->perf_.fill_metrics(metrics);
+			metrics.texture_count = context->renderer.active_texture_count();
+			metrics.canvas_width = context->shared->engine->scene().canvas().width;
+			metrics.canvas_height = context->shared->engine->scene().canvas().height;
+			metrics.output_width = out_w;
+			metrics.output_height = out_h;
+			const auto tpl = context->shared->engine->active_template();
+			if (tpl) {
+				metrics.template_id = tpl->manifest.meta.id;
+			}
+			metrics.active_clips = &context->active_clips_scratch_;
+
+			context->renderer.render_debug_overlay(context->shared->engine->scene(), metrics, out_w, out_h);
+			context->debug_overlay_was_active_ = true;
+		} else {
+			if (context->debug_overlay_was_active_) {
+				context->renderer.release_debug_overlay_in_graphics();
+				context->perf_.reset();
+				context->debug_overlay_was_active_ = false;
+			}
+			context->renderer.render(context->shared->engine->scene(), out_w, out_h, verbose);
+		}
 	} catch (const std::exception &ex) {
 		blog(LOG_ERROR, "[NaxGC] Exception in video_render: %s", ex.what());
 	} catch (...) {

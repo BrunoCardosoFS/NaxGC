@@ -350,3 +350,89 @@ TEST_CASE("ControlFactory widgets stay synchronized with WebSocket updates witho
 
 	engine->unsubscribe(&sink);
 }
+
+TEST_CASE("ControlFactory builds template_news panel and flushes buffered text on button click")
+{
+	const std::filesystem::path news_dir = std::filesystem::path(NAXGC_SOURCE_DIR) / "template_news";
+	auto engine = std::make_shared<Engine>();
+	REQUIRE(engine->load_template(news_dir).is_ok());
+	engine->wait_for_pending_loads();
+	engine->tick(1.0f / 60.0f);
+
+	const auto tpl = engine->active_template();
+	const auto snap = engine->snapshot();
+	REQUIRE(tpl != nullptr);
+	REQUIRE(tpl->manifest.panel.has_value());
+	REQUIRE(snap != nullptr);
+
+	PanelBuildResult built = build_panel_ui(*tpl->manifest.panel, snap->controls, engine);
+	std::unique_ptr<QWidget> root_guard(built.container);
+
+	REQUIRE(built.sections.size() == 7);
+	CHECK(built.sections[1]->columns() == 2); // GC: Exibição
+
+	auto find_slot_buttons = [&](std::size_t section_idx) -> std::pair<QPushButton *, QPushButton *> {
+		QPushButton *enter_btn = nullptr;
+		QPushButton *exit_btn = nullptr;
+		for (QPushButton *btn : built.sections[section_idx]->findChildren<QPushButton *>()) {
+			if (btn->text() == QStringLiteral("Entrar Texto")) {
+				enter_btn = btn;
+			} else if (btn->text() == QStringLiteral("Fechar Texto")) {
+				exit_btn = btn;
+			}
+		}
+		return {enter_btn, exit_btn};
+	};
+
+	for (std::size_t slot = 1; slot <= 5; ++slot) {
+		const std::size_t sec_idx = slot + 1;
+		CHECK(built.sections[sec_idx]->columns() == 2);
+		const std::string k1 = "gc" + std::to_string(slot) + "_linha1";
+		const std::string k2 = "gc" + std::to_string(slot) + "_linha2";
+		REQUIRE(find_binding(built.bindings, k1) != nullptr);
+		REQUIRE(find_binding(built.bindings, k2) != nullptr);
+		auto [enter_btn, exit_btn] = find_slot_buttons(sec_idx);
+		REQUIRE(enter_btn != nullptr);
+		REQUIRE(exit_btn != nullptr);
+	}
+
+	auto *edit1 = qobject_cast<QLineEdit *>(find_binding(built.bindings, "gc1_linha1")->widget);
+	auto *edit2 = qobject_cast<QLineEdit *>(find_binding(built.bindings, "gc2_linha1")->widget);
+	REQUIRE(edit1 != nullptr);
+	REQUIRE(edit2 != nullptr);
+
+	auto [enter_btn1, exit_btn1] = find_slot_buttons(2);
+	auto [enter_btn2, exit_btn2] = find_slot_buttons(3);
+	REQUIRE(enter_btn1 != nullptr);
+	REQUIRE(exit_btn1 != nullptr);
+	REQUIRE(enter_btn2 != nullptr);
+	REQUIRE(exit_btn2 != nullptr);
+
+	// Simulate typing immediately followed by clicking Slot 1 "Entrar Texto" before the 75ms debounce expires
+	edit1->setText(QStringLiteral("Urgente"));
+	emit edit1->textEdited(QStringLiteral("Urgente"));
+	enter_btn1->click();
+
+	// Advance enough ticks for gc.logo.in + gc.open_text_sequence commit
+	for (int i = 0; i < 40; ++i) {
+		engine->tick(1.0f / 60.0f);
+	}
+
+	auto on_air = engine->scene().get_property_effective("layers.gc_linha1.text");
+	REQUIRE(on_air.is_ok());
+	CHECK(std::get<std::string>(on_air.value()) == "Urgente");
+
+	// Typing in Slot 2 and clicking Slot 2 "Entrar Texto" swaps on-air text to Slot 2
+	edit2->setText(QStringLiteral("Segundo Bloco"));
+	emit edit2->textEdited(QStringLiteral("Segundo Bloco"));
+	enter_btn2->click();
+
+	for (int i = 0; i < 70; ++i) {
+		engine->tick(1.0f / 60.0f);
+	}
+
+	on_air = engine->scene().get_property_effective("layers.gc_linha1.text");
+	REQUIRE(on_air.is_ok());
+	CHECK(std::get<std::string>(on_air.value()) == "Segundo Bloco");
+	CHECK(edit1->text() == QStringLiteral("Urgente"));
+}

@@ -81,11 +81,18 @@ nlohmann::json diagnostics_to_json_array(const std::vector<Diagnostic> &diags)
 {
 	nlohmann::json arr = nlohmann::json::array();
 	for (const auto &d : diags) {
-		arr.push_back(nlohmann::json{
+		nlohmann::json item{
 			{"code", d.code},
 			{"path", d.json_path},
 			{"message", d.message},
-		});
+		};
+		if (d.line.has_value()) {
+			item["line"] = *d.line;
+		}
+		if (d.column.has_value()) {
+			item["column"] = *d.column;
+		}
+		arr.push_back(std::move(item));
 	}
 	return arr;
 }

@@ -42,10 +42,19 @@ void SourceHotkeys::hotkey_callback(void *data, obs_hotkey_id id, obs_hotkey_t *
 	try {
 		const auto *entry = static_cast<const HotkeyEntry *>(data);
 		if (auto eng = entry->engine.lock()) {
-			auto res = eng->run_action(entry->action, ChangeOrigin::Hotkey);
-			if (res.is_err()) {
-				blog(LOG_WARNING, "[NaxGC] Hotkey '%s' action '%s' failed: %s", entry->key.c_str(),
-				     entry->action.c_str(), res.error().message.c_str());
+			if (entry->is_toggle) {
+				auto res = eng->toggle_control(entry->toggle_key, ChangeOrigin::Hotkey);
+				if (res.is_err()) {
+					blog(LOG_WARNING, "[NaxGC] Hotkey '%s' toggle '%s' failed: %s",
+					     entry->key.c_str(), entry->toggle_key.c_str(),
+					     res.error().message.c_str());
+				}
+			} else {
+				auto res = eng->run_action(entry->action, ChangeOrigin::Hotkey);
+				if (res.is_err()) {
+					blog(LOG_WARNING, "[NaxGC] Hotkey '%s' action '%s' failed: %s",
+					     entry->key.c_str(), entry->action.c_str(), res.error().message.c_str());
+				}
 			}
 		}
 	} catch (const std::exception &ex) {
@@ -72,7 +81,9 @@ void SourceHotkeys::sync_from_manifest(obs_source_t *source, const Manifest *man
 	struct DesiredHotkey {
 		std::string key;
 		std::string description;
+		bool is_toggle{false};
 		std::string action;
+		std::string toggle_key;
 	};
 
 	std::vector<DesiredHotkey> desired;
@@ -80,14 +91,22 @@ void SourceHotkeys::sync_from_manifest(obs_source_t *source, const Manifest *man
 
 	for (const auto &sec : manifest->panel->sections) {
 		for (const auto &ctrl : sec.controls) {
-			if (ctrl.type != ControlType::Button || ctrl.hotkey.empty() || ctrl.action.empty()) {
+			if (ctrl.hotkey.empty()) {
 				continue;
 			}
-			const std::string hk_key = "naxgc." + manifest->meta.id + "." + ctrl.action;
-			if (!desired_keys.insert(hk_key).second) {
-				continue;
+			if (ctrl.type == ControlType::Button && !ctrl.action.empty()) {
+				const std::string hk_key = "naxgc." + manifest->meta.id + "." + ctrl.action;
+				if (!desired_keys.insert(hk_key).second) {
+					continue;
+				}
+				desired.push_back(DesiredHotkey{hk_key, ctrl.hotkey, false, ctrl.action, {}});
+			} else if (ctrl.type == ControlType::Toggle && !ctrl.key.empty()) {
+				const std::string hk_key = "naxgc." + manifest->meta.id + ".toggle." + ctrl.key;
+				if (!desired_keys.insert(hk_key).second) {
+					continue;
+				}
+				desired.push_back(DesiredHotkey{hk_key, ctrl.hotkey, true, {}, ctrl.key});
 			}
-			desired.push_back(DesiredHotkey{hk_key, ctrl.hotkey, ctrl.action});
 		}
 	}
 
@@ -108,7 +127,9 @@ void SourceHotkeys::sync_from_manifest(obs_source_t *source, const Manifest *man
 		auto existing = entries_.find(d.key);
 		if (existing != entries_.end() && existing->second) {
 			HotkeyEntry &entry = *existing->second;
+			entry.is_toggle = d.is_toggle;
 			entry.action = d.action;
+			entry.toggle_key = d.toggle_key;
 			entry.engine = engine;
 			if (entry.description != d.description) {
 				entry.description = d.description;
@@ -122,7 +143,9 @@ void SourceHotkeys::sync_from_manifest(obs_source_t *source, const Manifest *man
 		auto entry = std::make_unique<HotkeyEntry>();
 		entry->key = d.key;
 		entry->description = d.description;
+		entry->is_toggle = d.is_toggle;
 		entry->action = d.action;
+		entry->toggle_key = d.toggle_key;
 		entry->engine = engine;
 
 		entry->id = obs_hotkey_register_source(source, entry->key.c_str(), entry->description.c_str(),

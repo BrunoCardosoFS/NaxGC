@@ -38,6 +38,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QPalette>
 #include <QPixmap>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -166,7 +167,8 @@ private:
 
 void build_text_control(const ControlDef &def, const std::optional<PropertyValue> &init_val,
 			std::weak_ptr<Engine> engine, CollapsibleSection *section,
-			std::vector<BoundControlWidget> &bindings, QWidget *&prev_focusable)
+			std::vector<BoundControlWidget> &bindings,
+			const std::shared_ptr<std::vector<std::function<void()>>> &flush_all, QWidget *&prev_focusable)
 {
 	QString initial_text;
 	if (init_val.has_value()) {
@@ -208,6 +210,15 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 			}
 		};
 
+		if (flush_all) {
+			QPointer<QLineEdit> safe_edit(edit);
+			flush_all->push_back([safe_edit, flush_pending]() {
+				if (safe_edit) {
+					flush_pending();
+				}
+			});
+		}
+
 		QObject::connect(debounce, &QTimer::timeout, edit, send_now);
 		QObject::connect(edit, &QLineEdit::textEdited, edit, [debounce]() { debounce->start(); });
 		QObject::connect(edit, &QLineEdit::editingFinished, edit, flush_pending);
@@ -224,7 +235,7 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 		});
 
 		QWidget *cell = wrap_labeled_field(to_qstring(def.label), edit, section);
-		section->add_control_widget(cell, false);
+		section->add_control_widget(cell, def.full_row);
 
 		if (prev_focusable) {
 			QWidget::setTabOrder(prev_focusable, edit);
@@ -281,6 +292,15 @@ void build_text_control(const ControlDef &def, const std::optional<PropertyValue
 			send_now();
 		}
 	};
+
+	if (flush_all) {
+		QPointer<QPlainTextEdit> safe_edit(edit);
+		flush_all->push_back([safe_edit, flush_pending]() {
+			if (safe_edit) {
+				flush_pending();
+			}
+		});
+	}
 
 	const std::optional<int> max_len = def.max_length;
 	QObject::connect(debounce, &QTimer::timeout, edit, send_now);
@@ -431,7 +451,7 @@ void build_number_control(const ControlDef &def, const std::optional<PropertyVal
 	}
 
 	QWidget *cell = wrap_labeled_field(to_qstring(def.label), field_widget, section);
-	section->add_control_widget(cell, false);
+	section->add_control_widget(cell, def.full_row);
 
 	if (slider) {
 		if (prev_focusable) {
@@ -493,7 +513,7 @@ void build_toggle_control(const ControlDef &def, const std::optional<PropertyVal
 		}
 	});
 
-	section->add_control_widget(cb, false);
+	section->add_control_widget(cb, def.full_row);
 	if (prev_focusable) {
 		QWidget::setTabOrder(prev_focusable, cb);
 	}
@@ -555,7 +575,7 @@ void build_color_control(const ControlDef &def, const std::optional<PropertyValu
 	});
 
 	QWidget *cell = wrap_labeled_field(to_qstring(def.label), btn, section);
-	section->add_control_widget(cell, false);
+	section->add_control_widget(cell, def.full_row);
 
 	if (prev_focusable) {
 		QWidget::setTabOrder(prev_focusable, btn);
@@ -641,7 +661,7 @@ void build_dropdown_control(const ControlDef &def, const std::optional<PropertyV
 			 });
 
 	QWidget *cell = wrap_labeled_field(to_qstring(def.label), combo, section);
-	section->add_control_widget(cell, false);
+	section->add_control_widget(cell, def.full_row);
 
 	if (prev_focusable) {
 		QWidget::setTabOrder(prev_focusable, combo);
@@ -668,6 +688,7 @@ void build_dropdown_control(const ControlDef &def, const std::optional<PropertyV
 }
 
 void build_button_control(const ControlDef &def, std::weak_ptr<Engine> engine, CollapsibleSection *section,
+			  const std::shared_ptr<std::vector<std::function<void()>>> &flush_all,
 			  QWidget *&prev_focusable)
 {
 	const QString label = def.label.empty() ? to_qstring(def.action) : to_qstring(def.label);
@@ -691,13 +712,20 @@ void build_button_control(const ControlDef &def, std::weak_ptr<Engine> engine, C
 	}
 
 	const std::string action = def.action;
-	QObject::connect(btn, &QPushButton::clicked, btn, [action, engine]() {
+	QObject::connect(btn, &QPushButton::clicked, btn, [action, engine, flush_all]() {
+		if (flush_all) {
+			for (const auto &fn : *flush_all) {
+				if (fn) {
+					fn();
+				}
+			}
+		}
 		if (auto eng = engine.lock()) {
 			eng->run_action(action, ChangeOrigin::Ui);
 		}
 	});
 
-	section->add_control_widget(btn, false);
+	section->add_control_widget(btn, def.full_row);
 	if (prev_focusable) {
 		QWidget::setTabOrder(prev_focusable, btn);
 	}
@@ -736,6 +764,7 @@ PanelBuildResult build_panel_ui(const PanelDef &panel, const ControlValueMap &in
 	root_layout->setSpacing(10);
 
 	QWidget *prev_focusable = nullptr;
+	auto flush_all = std::make_shared<std::vector<std::function<void()>>>();
 
 	for (const auto &sec_def : panel.sections) {
 		auto *section = new CollapsibleSection(to_qstring(sec_def.title), sec_def.columns, sec_def.collapsed,
@@ -746,7 +775,8 @@ PanelBuildResult build_panel_ui(const PanelDef &panel, const ControlValueMap &in
 			const auto init_val = resolve_initial_value(ctrl, initial_values);
 			switch (ctrl.type) {
 			case ControlType::Text:
-				build_text_control(ctrl, init_val, engine, section, result.bindings, prev_focusable);
+				build_text_control(ctrl, init_val, engine, section, result.bindings, flush_all,
+						   prev_focusable);
 				break;
 			case ControlType::Number:
 				build_number_control(ctrl, init_val, engine, section, result.bindings, prev_focusable);
@@ -762,7 +792,7 @@ PanelBuildResult build_panel_ui(const PanelDef &panel, const ControlValueMap &in
 						       prev_focusable);
 				break;
 			case ControlType::Button:
-				build_button_control(ctrl, engine, section, prev_focusable);
+				build_button_control(ctrl, engine, section, flush_all, prev_focusable);
 				break;
 			case ControlType::Label:
 				build_label_control(ctrl, section);

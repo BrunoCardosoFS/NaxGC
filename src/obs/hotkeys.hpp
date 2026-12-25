@@ -31,9 +31,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 namespace naxgc {
 
 /**
- * Manages OBS source hotkeys dynamically generated from `manifest.panel` button controls.
- * Keys follow `naxgc.<meta.id>.<action>`, preserving active `obs_hotkey_id` bindings when
- * reloading the same template.
+ * Manages OBS source hotkeys dynamically generated from `manifest.panel` button and toggle controls.
+ * Button keys follow `naxgc.<meta.id>.<action>` and toggle keys follow `naxgc.<meta.id>.toggle.<key>`,
+ * preserving active `obs_hotkey_id` bindings when reloading the same template.
  */
 class SourceHotkeys {
 public:
@@ -51,7 +51,9 @@ private:
 		obs_hotkey_id id{OBS_INVALID_HOTKEY_ID};
 		std::string key;
 		std::string description;
+		bool is_toggle{false};
 		std::string action;
+		std::string toggle_key;
 		std::weak_ptr<Engine> engine;
 	};
 

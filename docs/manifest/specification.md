@@ -26,6 +26,7 @@ meu-template/
 | `canvas` | objeto | **sim** | Tamanho e taxa de referência |
 | `svg` | string | **sim** | Arquivo SVG de layout |
 | `fonts` | array | não | Fontes do pacote |
+| `vars` | objeto | não | Variáveis lógicas declarativas (`nome → bool \| número \| string`) |
 | `layers` | objeto | **sim** | Layers por nome |
 | `states` | objeto | não | Estados nomeados (snapshots de propriedades) |
 | `initialState` | string | não | Estado aplicado ao carregar (padrão: nenhum) |
@@ -69,7 +70,7 @@ O tamanho da fonte no OBS pode sobrescrever `canvas` (escala uniforme), ver `obs
 ## Convenções de nomes
 
 - Nomes de layers, clips, states, actions e controles: `[A-Za-z0-9_.-]+`, únicos dentro do seu grupo.
-- Caminhos de propriedade (`bind`, `states`): `layers.<layer>.<prop>`.
+- Caminhos de propriedade (`bind`, `states`, condições): `layers.<layer>.<prop>`, `vars.<nome>`, `controls.<key>`.
 - Tempos em **segundos**; distâncias em **pixels do canvas**; ângulos em **graus**; opacidade em **0..1**; cores `#rgb`, `#rrggbb` ou `#rrggbbaa`.
 
 ## Ordem de empilhamento

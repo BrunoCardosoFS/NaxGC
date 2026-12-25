@@ -38,8 +38,11 @@ O painel (`panel`) descreve a UI que o plugin gera no dock. Implementação: [ar
 | `bind` | string \| string[] | Propriedade(s) alvo (`layers.<nome>.<prop>`) |
 | `default` | valor | Valor inicial |
 | `tooltip` | string | Dica |
+| `buffered` | booleano | Quando `true`, edições ficam apenas no controle até um passo `commit` na ação (`false` por padrão) |
+| `persist` | booleano | Quando `false`, ignora valores persistidos de sessões anteriores ao carregar o template (`true` por padrão) |
+| `fullRow` | booleano | Quando `true`, o controle ocupa todas as colunas da linha em seções com múltiplas colunas (`false` por padrão) |
 
-A `key` é usada pelo WebSocket (`set`) e para persistir valores. Atualmente, alterações em controles com `bind` são aplicadas imediatamente na cena no próximo tick; o suporte a aplicação adiada (`commit` via `actions`, [ADR 0008](../decisions/0008-acoes-declarativas-condicionais-sem-script.md)) está previsto no backlog pós-0.1.
+A `key` é usada pelo WebSocket (`set`) e para persistir valores. Quando `buffered` é `false` (padrão), alterações em controles com `bind` são aplicadas imediatamente na cena no próximo tick; com `buffered: true`, o valor fica em espera até ser aplicado por `{ "commit": "all" }` (ou por chave) em uma `action` ([ADR 0008](../decisions/0008-acoes-declarativas-condicionais-sem-script.md)).
 
 ## Tipos
 
@@ -50,7 +53,16 @@ A `key` é usada pelo WebSocket (`set`) e para persistir valores. Atualmente, al
 `min`, `max`, `step`, `slider` (bool), `unit` (ex.: `"px"`).
 
 ### `toggle`
-Booleano. Ex.: `bind: "layers.tag_aovivo.visible"`.
+Booleano. Pode usar `bind` (ex.: `layers.tag_aovivo.visible`), ações de transição (`onAction` / `offAction`), ou ambos, além de `hotkey` opcional para registrar um atalho de alternância no OBS.
+
+```json
+{
+  "key": "relogio", "label": "Relógio", "type": "toggle",
+  "default": false, "persist": false,
+  "onAction": "relogio.show", "offAction": "relogio.hide",
+  "hotkey": "NaxGC: Relógio"
+}
+```
 
 ### `color`
 Cor `#rrggbb[aa]`. `bind` pode ser lista para aplicar em várias propriedades:

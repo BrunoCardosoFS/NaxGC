@@ -36,6 +36,16 @@
         "$ref": "#/$defs/font"
       }
     },
+    "vars": {
+      "type": "object",
+      "description": "Logical template variables initialized when the template loads.",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/propertyValue"
+      }
+    },
     "layers": {
       "type": "object",
       "description": "Map of layer name to layer definition.",
@@ -72,15 +82,33 @@
     },
     "actions": {
       "type": "object",
-      "description": "Map of action name to ordered list of action steps.",
+      "description": "Map of action name to action definition (step list or object with queue/policy/steps).",
       "propertyNames": {
         "$ref": "#/$defs/identifier"
       },
       "additionalProperties": {
-        "type": "array",
-        "items": {
-          "$ref": "#/$defs/actionStep"
-        }
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/actionStep"
+            }
+          },
+          {
+            "type": "object",
+            "required": ["steps"],
+            "properties": {
+              "queue": { "$ref": "#/$defs/identifier", "default": "default" },
+              "policy": { "type": "string", "enum": ["queue", "interrupt"], "default": "queue" },
+              "steps": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/actionStep" }
+              }
+            },
+            "patternProperties": { "^x-": true },
+            "additionalProperties": false
+          }
+        ]
       }
     }
   },
@@ -104,7 +132,7 @@
     },
     "propertyPath": {
       "type": "string",
-      "pattern": "^layers\\.[A-Za-z0-9_.-]+\\.(x|y|scale|scaleX|scaleY|rotation|opacity|visible|fill|stroke|strokeWidth|text|color|size|src)$"
+      "pattern": "^(layers\\.[A-Za-z0-9_.-]+\\.(x|y|scale|scaleX|scaleY|rotation|opacity|visible|fill|stroke|strokeWidth|text|color|size|src)|vars\\.[A-Za-z0-9_.-]+)$"
     },
     "propertyValue": {
       "oneOf": [
@@ -291,11 +319,20 @@
             "color": { "$ref": "#/$defs/color", "default": "#ffffff" },
             "align": { "type": "string", "enum": ["left", "center", "right"], "default": "left" },
             "valign": { "type": "string", "enum": ["top", "middle", "bottom"], "default": "middle" },
-            "overflow": { "type": "string", "enum": ["shrink", "clip", "ellipsis", "wrap"], "default": "clip" },
+            "overflow": { "type": "string", "enum": ["shrink", "clip", "ellipsis", "wrap", "scaleX"], "default": "clip" },
             "maxLines": { "type": "integer", "minimum": 1, "default": 1 },
             "lineHeight": { "type": "number", "exclusiveMinimum": 0, "default": 1.2 },
             "letterSpacing": { "type": "number", "default": 0 },
-            "uppercase": { "type": "boolean", "default": false }
+            "uppercase": { "type": "boolean", "default": false },
+            "clock": {
+              "type": "object",
+              "required": ["format"],
+              "properties": {
+                "format": { "type": "string", "minLength": 1, "maxLength": 64 }
+              },
+              "patternProperties": { "^x-": true },
+              "additionalProperties": false
+            }
           },
           "patternProperties": { "^x-": true },
           "additionalProperties": false
@@ -385,10 +422,15 @@
         "bind": { "$ref": "#/$defs/bindTarget" },
         "default": { "$ref": "#/$defs/propertyValue" },
         "tooltip": { "type": "string" },
+        "buffered": { "type": "boolean", "default": false },
+        "persist": { "type": "boolean", "default": true },
+        "fullRow": { "type": "boolean", "default": false },
         "placeholder": { "type": "string" },
         "maxLength": { "type": "integer", "minimum": 1 },
         "multiline": { "type": "boolean", "default": false },
         "submitAction": { "$ref": "#/$defs/identifier" },
+        "onAction": { "$ref": "#/$defs/identifier" },
+        "offAction": { "$ref": "#/$defs/identifier" },
         "min": { "type": "number" },
         "max": { "type": "number" },
         "step": { "type": "number", "exclusiveMinimum": 0 },
@@ -552,6 +594,26 @@
       "patternProperties": { "^x-": true },
       "additionalProperties": false
     },
+    "condition": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "eq": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/propertyValue" } },
+        "ne": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/propertyValue" } },
+        "gt": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/propertyValue" } },
+        "gte": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/propertyValue" } },
+        "lt": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/propertyValue" } },
+        "lte": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/propertyValue" } },
+        "empty": { "type": "string", "minLength": 1 },
+        "notEmpty": { "type": "string", "minLength": 1 },
+        "clipActive": { "$ref": "#/$defs/identifier" },
+        "and": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+        "or": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+        "not": { "$ref": "#/$defs/condition" }
+      },
+      "additionalProperties": false
+    },
     "actionStep": {
       "type": "object",
       "properties": {
@@ -559,13 +621,31 @@
         "stop": { "$ref": "#/$defs/identifier" },
         "set": { "$ref": "#/$defs/identifier" },
         "call": { "$ref": "#/$defs/identifier" },
-        "delay": { "type": "number", "minimum": 0, "default": 0 }
+        "setVar": { "$ref": "#/$defs/identifier" },
+        "value": { "$ref": "#/$defs/propertyValue" },
+        "commit": {
+          "oneOf": [
+            { "$ref": "#/$defs/identifier" },
+            { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/identifier" } }
+          ]
+        },
+        "cancelGroup": { "$ref": "#/$defs/identifier" },
+        "if": { "$ref": "#/$defs/condition" },
+        "then": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/actionStep" } },
+        "else": { "type": "array", "items": { "$ref": "#/$defs/actionStep" } },
+        "delay": { "type": "number", "minimum": 0, "default": 0 },
+        "after": { "$ref": "#/$defs/identifier" },
+        "group": { "$ref": "#/$defs/identifier" }
       },
       "oneOf": [
         { "required": ["play"] },
         { "required": ["stop"] },
         { "required": ["set"] },
-        { "required": ["call"] }
+        { "required": ["call"] },
+        { "required": ["setVar", "value"] },
+        { "required": ["commit"] },
+        { "required": ["cancelGroup"] },
+        { "required": ["if", "then"] }
       ],
       "patternProperties": { "^x-": true },
       "additionalProperties": false

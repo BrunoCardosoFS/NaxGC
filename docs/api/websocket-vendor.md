@@ -160,8 +160,8 @@ Lista as fontes NaxGC ativas no OBS:
 | `state_changed` | `{ source, key?, path?, value, origin }` |
 | `clip_started` | `{ source, clip, parent? }` |
 | `clip_finished` | `{ source, clip, reason }` (`"end"` \| `"stopped"`) |
-| `template_loaded` | `{ source, id, name, warnings: [{ code, path, message }] }` |
-| `template_error` | `{ source, errors: [{ code, path, message }] }` |
+| `template_loaded` | `{ source, id, name, warnings: [{ code, path, message, line?, column? }] }` |
+| `template_error` | `{ source, errors: [{ code, path, message, line?, column? }] }` |
 
 Eventos são entregues após o tick por fila assíncrona dedicada; não há garantia de entrega quadro a quadro (use para sincronismo de UI/estado, não para sincronia de animação).
 

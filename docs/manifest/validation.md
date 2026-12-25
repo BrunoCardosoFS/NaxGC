@@ -2,7 +2,9 @@
 
 Feita na carga (worker), antes de qualquer troca de template. **Erros** impedem o uso do template; **avisos** não.
 
-Formato de mensagem: `NXG-<código> <caminho JSON>: <mensagem>` — ex.: `NXG-E021 animations.linha1.in.triggers[0]: ciclo de triggers: linha1.in → linha1mask.in → linha1.in`.
+Formato de mensagem: `NXG-<código> (line <L>, col <C>) <caminho JSON>: <mensagem>` (quando a posição no JSON está disponível) — ex.: `NXG-E021 (line 134, col 7) animations.linha1.in.triggers[0]: ciclo de triggers: linha1.in → linha1mask.in → linha1.in`.
+
+> Nos banners do dock, as mensagens são exibidas em área rolável com fonte monoespaçada e botão **Copy** para copiar o relatório completo.
 
 ## Etapas
 
@@ -41,7 +43,7 @@ Formato de mensagem: `NXG-<código> <caminho JSON>: <mensagem>` — ex.: `NXG-E0
 | `NXG-E040` | Passo de ação referencia clip/state/ação inexistente |
 | `NXG-E041` | Ciclo de `call` entre ações |
 | `NXG-E050` | `initialState` inexistente |
-| `NXG-E060` | Limite excedido (clips, triggers, profundidade, layers) |
+| `NXG-E060` | Limite excedido (clips, triggers, profundidade de triggers/condições/`if`, layers) |
 
 ### Avisos
 
@@ -65,6 +67,7 @@ Formato de mensagem: `NXG-<código> <caminho JSON>: <mensagem>` — ex.: `NXG-E0
 | Clips | 512 |
 | Triggers por clip | 64 |
 | Profundidade de triggers | 16 |
+| Profundidade de `if` / condições | 8 / 8 |
 | Instâncias de clip simultâneas | 256 |
 
 Configuráveis em constantes do `core`; mudanças devem ser documentadas aqui.

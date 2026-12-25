@@ -2,11 +2,11 @@
 
 ## States
 
-Snapshots nomeados de propriedades: `states.<nome>` é um mapa `caminho → valor`.
+Snapshots nomeados de propriedades e variáveis: `states.<nome>` é um mapa `caminho → valor` (`layers.<layer>.<prop>` ou `vars.<nome>`).
 
 ```json
 "states": {
-  "offair": { "layers.linha1.x": -1200, "layers.logo.scale": 0 },
+  "offair": { "vars.gc_state": "closed", "layers.linha1.x": -1200, "layers.logo.scale": 0 },
   "tema_vermelho": { "layers.linha1.fill": "#b00020" }
 }
 ```
@@ -20,25 +20,58 @@ Snapshots nomeados de propriedades: `states.<nome>` é um mapa `caminho → valo
 
 ## Actions
 
-Sequências de passos executadas, em ordem, no tick em que a ação chega (via botão, atalho, WebSocket ou `submitAction`).
+Sequências de passos executadas, em ordem, ao acionar a ação (via botão, atalho, WebSocket ou `submitAction`).
+
+Uma ação pode ser declarada como lista de passos (forma curta, usando `"queue": "default"` e `"policy": "queue"`) ou como objeto com fila e política explícitas:
 
 ```json
 "actions": {
   "show": [ { "play": "main.in" }, { "play": "loop_vivo", "delay": 0.8 } ],
-  "hide": [ { "play": "main.out" }, { "stop": "loop_vivo", "delay": 0.9 } ]
+  "gc.show_text": {
+    "queue": "gc",
+    "policy": "queue",
+    "steps": [ { "play": "gc.in" } ]
+  },
+  "gc.panic": {
+    "queue": "gc",
+    "policy": "interrupt",
+    "steps": [ { "set": "offair" } ]
+  }
 }
 ```
+
+### Filas e política de execução (`queue` e `policy`)
+
+| Campo | Padrão | Descrição |
+|---|---|---|
+| `steps` | — | Lista de passos (obrigatória no formato objeto) |
+| `queue` | `"default"` | Nome da fila de execução; filas diferentes rodam em paralelo sem se bloquear (ex.: `"logo"`, `"gc"`, `"relogio"`) |
+| `policy` | `"queue"` | `"queue"`: se a fila ainda estiver executando clips não-loop ou passos pendentes, aguarda terminar para rodar em seguida (substituindo outra ação ainda na espera da mesma fila); `"interrupt"`: cancela imediatamente passos/clips não-loop da fila e executa na hora |
+
+- **Padrão do NaxGC (`"queue"`)**: evita colisões de animação ao clicar rápido em sequência (ex.: clicar em sair ou atualizar texto enquanto a entrada ainda está ocorrendo).
+- Clips com `loop: true` **não** bloqueiam a fila.
+- Chamadas internas via `call` herdam a fila da ação chamadora e executam inline sem entrar no fim da fila.
 
 ### Passos
 
 | Passo | Campos | Descrição |
 |---|---|---|
-| play | `play: <clip>`, `delay?` | Inicia o clip |
-| stop | `stop: <clip>`, `delay?` | Para o clip (e filhos `linked`) |
-| set | `set: <state>`, `delay?` | Aplica um state |
-| call | `call: <action>`, `delay?` | Executa outra ação (sem ciclos) |
+| play | `play: <clip>`, `delay?`, `after?`, `group?` | Inicia o clip |
+| stop | `stop: <clip>`, `delay?`, `after?`, `group?` | Para o clip (e filhos `linked`) |
+| set | `set: <state>`, `delay?`, `after?`, `group?` | Aplica um state |
+| call | `call: <action>`, `delay?`, `after?`, `group?` | Executa outra ação (sem ciclos) |
+| setVar | `setVar: <var>`, `value`, `delay?`, `after?`, `group?` | Atualiza variável declarativa em `vars` |
+| commit | `commit: "all" \| <key> \| [<keys>]`, `delay?`, `after?`, `group?` | Aplica valores *buffered* dos controles às layers vinculadas |
+| cancelGroup | `cancelGroup: <group>`, `delay?`, `after?`, `group?` | Cancela passos pendentes (`delay`/`after`) marcados com o mesmo `group` |
+| if | `if: <condição>`, `then: [...]`, `else?: [...]`, `delay?`, `after?`, `group?` | Desvio condicional determinístico |
 
-`delay` (segundos) é relativo ao instante em que a ação foi executada e usa o mesmo relógio do tick (determinístico).
+- `delay` (segundos) é relativo ao instante em que o passo foi agendado (ou após o término de `after`) e usa o relógio do tick.
+- `after` aguarda a conclusão natural da instância ativa mais recente do clip indicado (se o clip for interrompido por `stop`, o passo é descartado; se não houver instância ativa, executa imediatamente).
+- **Condições (`if`)**:
+  - Comparações: `eq`, `ne`, `gt`, `gte`, `lt`, `lte` com `[lhs, rhs]` (literais ou referências `vars.<nome>`, `controls.<key>`, `layers.<layer>.<prop>`).
+  - Texto vazio / não vazio: `empty`, `notEmpty` sobre uma referência (string vazia ou apenas espaços).
+  - Estado de clip: `clipActive` com o nome do clip.
+  - Booleanos: `and` (array), `or` (array), `not` (condição).
 
 ### Ações reservadas (por convenção)
 
@@ -52,7 +85,7 @@ Não são obrigatórias, mas painel e documentação assumem esses nomes nos exe
 ## Padrões úteis
 
 - **Reset duro**: `{ "set": "offair" }` como ação `reset`.
-- **Trocar texto no ar**: hoje a troca é seca (o `Set` do texto vale no mesmo tick). Para uma transição suave, crie uma ação que toque um clip de saída do texto, aguarde (`delay`), e só então envie o novo texto pelo painel/WebSocket. A evolução declarativa para esse fluxo (`if`/`else`, encadeamento `after` e aplicação adiada de controles — [ADR 0008](../decisions/0008-acoes-declarativas-condicionais-sem-script.md)) está no backlog pós-0.1.
+- **Trocar texto no ar**: defina o controle com `"buffered": true` e use `if` + `after` + `commit`: toque um clip de saída do texto, aguarde (`"after"`), aplique o novo texto (`"commit": "all"`) e toque o clip de entrada. Veja [`template_news/manifest.json`](../../template_news/manifest.json).
 - **Auto-saída**: `{ "play": "main.out", "delay": 8.0 }` ao final de `show` retira o GC após 8 s (verifique se o `hide` manual deve cancelar: use `stop` do clip correspondente).
 
 ## Validação

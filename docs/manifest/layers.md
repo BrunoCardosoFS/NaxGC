@@ -47,11 +47,12 @@ Texto dinâmico renderizado dentro de um **quadro**: o bbox do elemento `id` (no
 | `color` | cor | `#ffffff` | |
 | `align` | `left` \| `center` \| `right` | `left` | |
 | `valign` | `top` \| `middle` \| `bottom` | `middle` | |
-| `overflow` | `shrink` \| `clip` \| `ellipsis` \| `wrap` | `clip` | Comportamento quando excede o quadro |
+| `overflow` | `shrink` \| `clip` \| `ellipsis` \| `wrap` \| `scaleX` | `clip` | Comportamento quando excede o quadro (`scaleX` comprime apenas horizontalmente mantendo a altura, inclusive sob `scale > 1`) |
 | `maxLines` | inteiro | `1` | Para `wrap` |
 | `lineHeight` | número | `1.2` | Multiplicador |
 | `letterSpacing` | número | `0` | px |
 | `uppercase` | booleano | `false` | |
+| `clock` | objeto | — | `{ "format": "HH:mm" }` — atualiza o texto automaticamente pela hora local do sistema (`YYYY`, `MM`, `DD`, `HH`, `hh`, `mm`, `ss`, `A`/`a`) |
 
 O elemento `id` do quadro **não é desenhado**. A posição do texto acompanha o quadro; animar `x`/`y` da layer de texto move o texto relativamente a essa posição.
 

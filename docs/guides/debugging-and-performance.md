@@ -9,11 +9,17 @@
 | Tempo de render da fonte | `obs_source_get_...` + medição interna (ver abaixo) |
 | Erros de template | Painel do dock + log (`NXG-E…`/`NXG-W…`) |
 
-## Opções de diagnóstico (previstas, M8)
+## Opções de diagnóstico (Propriedades da fonte)
 
-- **Overlay de debug** (propriedade da fonte): desenha bounding boxes, `id`s das layers, clips ativos e tempo do tick.
-- **Log verboso** (propriedade da fonte): eventos de clip, re-rasterizações e trocas de template.
-- **Contadores internos**: tempo médio/máximo de `video_tick` e `video_render`, nº de texturas, re-rasterizações por segundo.
+Disponíveis nas **Propriedades** da fonte `NaxGC` (desativadas por padrão para evitar uso acidental no ar):
+
+- **Show debug overlay**: desenha diretamente sobre a saída da fonte:
+  - *Bounding boxes* orientados (OBBs) por tipo: **ciano** (`svg`), **verde** (`text`), **magenta** (`role: "mask"`) e **cinza translúcido** (layers ocultas ou com opacidade zero);
+  - Marcadores de pivô (`origin`) em **amarelo**;
+  - Rótulos cacheados com `nome (#id)` de cada layer visível/máscara;
+  - Painel **HUD** no canto superior esquerdo (atualizado a 4 Hz) com FPS do animator, média/máximo de `video_tick` e `video_render` (ms), total de texturas GPU ativas, taxa de re-rasterizações/s e clips ativos com tempo decorrido.
+- **Verbose logging**: grava no log do OBS (`[NaxGC][Verbose]`) eventos de `clip_started`/`clip_finished`, mudanças de estado/controles (com `origin`), geração do template carregado e duração individual (ms) de cada re-rasterização de layer.
+- **Custo zero quando desativado**: com ambas as opções desligadas, nenhuma medição de relógio, alocação ou passe extra de GPU é executada no steady state.
 
 ## Checklist de desempenho
 

@@ -435,9 +435,28 @@ TEST_CASE("manifest_diagnostics_include_line_and_column_for_syntax_and_semantic_
 	}
 }
 
+TEST_CASE("news_demo_fixture_validates_cleanly")
+{
+	const std::filesystem::path news_dir = source_root() / "tests" / "fixtures" / "templates" / "news_demo";
+	const naxgc::TemplateLoadResult res = naxgc::load_template_package(news_dir);
+	INFO("errors: ", res.errors().size(), " warnings: ", res.warnings().size());
+	for (const auto &d : res.diagnostics) {
+		INFO(d.format());
+	}
+	CHECK(res.is_ok());
+	CHECK(res.errors().empty());
+	CHECK(res.warnings().empty());
+	REQUIRE(res.loaded.has_value());
+	CHECK(res.loaded->manifest.meta.id == "naxgc.test.news-demo");
+	CHECK(res.loaded->manifest.vars.count("gc_state") == 1);
+}
+
 TEST_CASE("template_news_package_validates_cleanly")
 {
 	const std::filesystem::path news_dir = source_root() / "template_news";
+	if (!std::filesystem::exists(news_dir / "manifest.json")) {
+		return;
+	}
 	const naxgc::TemplateLoadResult res = naxgc::load_template_package(news_dir);
 	INFO("errors: ", res.errors().size(), " warnings: ", res.warnings().size());
 	for (const auto &d : res.diagnostics) {

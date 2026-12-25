@@ -1,0 +1,1845 @@
+{
+  "$schema": "../../../../schemas/manifest.schema.json",
+  "schema": 1,
+  "meta": {
+    "id": "naxgc.test.news-demo",
+    "name": "News Demo Fixture",
+    "version": "1.0.0",
+    "author": "NaxGC Tests",
+    "description": "Generic geometric lower-third choreography fixture for automated tests.",
+    "requires": {
+      "naxgc": ">=0.1.0"
+    }
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60
+  },
+  "svg": "layout.svg",
+  "initialState": "offair",
+  "vars": {
+    "gc_state": "closed",
+    "active_slot": 1
+  },
+  "layers": {
+    "gc_borda": {
+      "type": "svg",
+      "id": "rect9",
+      "mask": "gc_borda_mask",
+      "maskMode": "alpha"
+    },
+    "gc_bg": {
+      "type": "svg",
+      "id": "rect6",
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_divisao": {
+      "type": "svg",
+      "id": "path11",
+      "origin": [
+        0.5,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_logo": {
+      "type": "svg",
+      "id": "g8",
+      "origin": [
+        0.5,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_linha1": {
+      "type": "text",
+      "id": "rect62",
+      "text": "",
+      "weight": 700,
+      "size": 40,
+      "uppercase": true,
+      "color": "#ffffff",
+      "align": "left",
+      "valign": "middle",
+      "overflow": "scaleX",
+      "origin": [
+        0,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_linha2": {
+      "type": "text",
+      "id": "rect63",
+      "text": "",
+      "weight": 500,
+      "size": 24,
+      "color": "#e6eefc",
+      "align": "left",
+      "valign": "middle",
+      "overflow": "scaleX",
+      "origin": [
+        0,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "logo_tag_aovivo": {
+      "type": "text",
+      "id": "txt_logo_aovivo",
+      "text": "AO VIVO",
+      "weight": 700,
+      "size": 16,
+      "color": "#ffffff",
+      "align": "center",
+      "valign": "middle",
+      "letterSpacing": 0.52,
+      "mask": "logo_tag_mask",
+      "maskMode": "alpha"
+    },
+    "logo_off": {
+      "type": "svg",
+      "id": "g52"
+    },
+    "logo_on": {
+      "type": "svg",
+      "id": "g23"
+    },
+    "relogio_borda": {
+      "type": "svg",
+      "id": "rect8-9",
+      "mask": "relogio_borda_mask",
+      "maskMode": "alpha"
+    },
+    "relogio_bg": {
+      "type": "svg",
+      "id": "rect55",
+      "mask": "relogio_mask",
+      "maskMode": "alpha"
+    },
+    "relogio_txt": {
+      "type": "text",
+      "id": "rect64",
+      "clock": {
+        "format": "HH:mm"
+      },
+      "weight": 600,
+      "size": 19,
+      "color": "#ffffff",
+      "align": "center",
+      "valign": "middle",
+      "mask": "relogio_mask",
+      "maskMode": "alpha"
+    },
+    "gc_borda_mask": {
+      "type": "svg",
+      "id": "rect69",
+      "role": "mask",
+      "origin": [
+        0,
+        0
+      ]
+    },
+    "gc_mask": {
+      "type": "svg",
+      "id": "rect68",
+      "role": "mask",
+      "origin": [
+        0,
+        0
+      ]
+    },
+    "relogio_borda_mask": {
+      "type": "svg",
+      "id": "rect67",
+      "role": "mask",
+      "origin": [
+        1,
+        0
+      ]
+    },
+    "relogio_mask": {
+      "type": "svg",
+      "id": "rect66",
+      "role": "mask",
+      "origin": [
+        1,
+        0
+      ]
+    },
+    "logo_tag_mask": {
+      "type": "svg",
+      "id": "rect65",
+      "role": "mask",
+      "origin": [
+        0,
+        0
+      ]
+    }
+  },
+  "states": {
+    "offair": {
+      "vars.gc_state": "closed",
+      "vars.active_slot": 1,
+      "layers.logo_off.visible": true,
+      "layers.logo_off.opacity": 1,
+      "layers.logo_on.opacity": 0,
+      "layers.logo_tag_aovivo.opacity": 0,
+      "layers.logo_tag_aovivo.y": -24,
+      "layers.gc_borda_mask.scaleX": 0,
+      "layers.gc_mask.scaleX": 0,
+      "layers.gc_logo.opacity": 0,
+      "layers.gc_logo.y": 35,
+      "layers.gc_divisao.opacity": 0,
+      "layers.gc_divisao.y": 24,
+      "layers.gc_linha1.opacity": 0,
+      "layers.gc_linha2.opacity": 0,
+      "layers.relogio_borda_mask.scaleX": 0,
+      "layers.relogio_mask.scaleX": 0,
+      "layers.relogio_txt.opacity": 0
+    }
+  },
+  "panel": {
+    "title": "News Demo",
+    "sections": [
+      {
+        "title": "Logo & Relógio",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "logo_aovivo",
+            "label": "Logo AO VIVO",
+            "type": "toggle",
+            "default": false,
+            "persist": false,
+            "onAction": "logo.live",
+            "offAction": "logo.off",
+            "hotkey": "NaxGC News: Logo AO VIVO"
+          },
+          {
+            "key": "relogio",
+            "label": "Relógio",
+            "type": "toggle",
+            "default": false,
+            "persist": false,
+            "onAction": "relogio.show",
+            "offAction": "relogio.hide",
+            "hotkey": "NaxGC News: Relógio"
+          }
+        ]
+      },
+      {
+        "title": "GC: Exibição",
+        "columns": 2,
+        "controls": [
+          {
+            "type": "button",
+            "label": "Mostrar Logo",
+            "action": "gc.show_logo",
+            "hotkey": "NaxGC News: Mostrar Logo"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Tudo",
+            "action": "gc.hide_all",
+            "style": "danger",
+            "hotkey": "NaxGC News: Fechar Tudo"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 1",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "gc1_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc1_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_1",
+            "style": "primary",
+            "hotkey": "NaxGC News: Entrar Texto 1"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text",
+            "hotkey": "NaxGC News: Fechar Texto"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 2",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "gc2_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc2_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_2",
+            "style": "primary",
+            "hotkey": "NaxGC News: Entrar Texto 2"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 3",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "gc3_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc3_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_3",
+            "style": "primary",
+            "hotkey": "NaxGC News: Entrar Texto 3"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 4",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "gc4_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc4_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_4",
+            "style": "primary",
+            "hotkey": "NaxGC News: Entrar Texto 4"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 5",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "gc5_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc5_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_5",
+            "style": "primary",
+            "hotkey": "NaxGC News: Entrar Texto 5"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text"
+          }
+        ]
+      }
+    ]
+  },
+  "animations": {
+    "logo.in": {
+      "tracks": [
+        {
+          "layer": "logo_on",
+          "prop": "opacity",
+          "to": 1,
+          "dur": 0.35,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "logo_off",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.22,
+          "dur": 0.13,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "logo_tag_aovivo",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.08,
+          "dur": 0.32,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "logo_tag_aovivo",
+          "prop": "y",
+          "to": 0,
+          "start": 0.08,
+          "dur": 0.38,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "logo.out": {
+      "tracks": [
+        {
+          "layer": "logo_tag_aovivo",
+          "prop": "y",
+          "to": -24,
+          "dur": 0.32,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "logo_tag_aovivo",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.28,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "logo_on",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.06,
+          "dur": 0.32,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "logo_off",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.06,
+          "dur": 0.14,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "relogio.in": {
+      "tracks": [
+        {
+          "layer": "relogio_borda_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.0,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "relogio_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.07,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "relogio_txt",
+          "prop": "y",
+          "from": 20,
+          "to": 0,
+          "start": 0.14,
+          "dur": 0.34,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "relogio_txt",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.14,
+          "dur": 0.3,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "relogio.out": {
+      "tracks": [
+        {
+          "layer": "relogio_txt",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "relogio_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.05,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "relogio_borda_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.12,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.logo.in": {
+      "tracks": [
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 0.1685393258,
+          "start": 0.0,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 0.1685393258,
+          "start": 0.07,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_logo",
+          "prop": "y",
+          "from": 35,
+          "to": 0,
+          "start": 0.1,
+          "dur": 0.4,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_logo",
+          "prop": "opacity",
+          "from": 0.5,
+          "to": 1,
+          "start": 0.1,
+          "dur": 0.4,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.logo.out": {
+      "tracks": [
+        {
+          "layer": "gc_logo",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.24,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.05,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.12,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.bar.in": {
+      "tracks": [
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.0,
+          "dur": 0.5,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.07,
+          "dur": 0.5,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_divisao",
+          "prop": "y",
+          "from": 24,
+          "to": 0,
+          "start": 0.1,
+          "dur": 0.35,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_divisao",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.1,
+          "dur": 0.32,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.text.in_both": {
+      "duration": 0.48,
+      "triggers": [
+        {
+          "play": "gc.linha1.enter_big",
+          "at": 0.0,
+          "mode": "linked"
+        },
+        {
+          "play": "gc.linha2.hide",
+          "at": 0.0,
+          "mode": "linked"
+        },
+        {
+          "play": "gc.linha1.settle",
+          "at": 0.36,
+          "mode": "linked"
+        },
+        {
+          "play": "gc.linha2.in",
+          "at": 0.44,
+          "mode": "linked"
+        }
+      ]
+    },
+    "gc.linha1.enter_big": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "scale",
+          "from": 1.18,
+          "to": 1.18,
+          "dur": 0.36
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "y",
+          "from": 62,
+          "to": 21.76157,
+          "dur": 0.36,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.3,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.linha2.hide": {
+      "tracks": [
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.05
+        }
+      ]
+    },
+    "gc.linha1.settle": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "y",
+          "from": 21.76157,
+          "to": 0,
+          "dur": 0.32,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "scale",
+          "from": 1.18,
+          "to": 1.0,
+          "dur": 0.32,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.linha2.in": {
+      "tracks": [
+        {
+          "layer": "gc_linha2",
+          "prop": "y",
+          "from": 28,
+          "to": 0,
+          "dur": 0.35,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.3,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.text.in_line1_only": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "scale",
+          "from": 1.0,
+          "to": 1.0,
+          "dur": 0.36
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "y",
+          "from": 56,
+          "to": 21.76157,
+          "dur": 0.36,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.3,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "from": 0,
+          "to": 0,
+          "dur": 0.05
+        }
+      ]
+    },
+    "gc.text.in_line2_only": {
+      "tracks": [
+        {
+          "layer": "gc_linha2",
+          "prop": "y",
+          "from": 8,
+          "to": -30.76157,
+          "dur": 0.36,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.3,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "from": 0,
+          "to": 0,
+          "dur": 0.05
+        }
+      ]
+    },
+    "gc.text.out": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_divisao",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 0.1685393258,
+          "start": 0.05,
+          "dur": 0.45,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 0.1685393258,
+          "start": 0.12,
+          "dur": 0.45,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.text.swap_out": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.18,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.18,
+          "ease": "inOutCubic"
+        }
+      ]
+    }
+  },
+  "actions": {
+    "logo.live": {
+      "queue": "logo",
+      "steps": [
+        {
+          "play": "logo.in"
+        }
+      ]
+    },
+    "logo.off": {
+      "queue": "logo",
+      "steps": [
+        {
+          "play": "logo.out"
+        }
+      ]
+    },
+    "relogio.show": {
+      "queue": "relogio",
+      "steps": [
+        {
+          "play": "relogio.in"
+        }
+      ]
+    },
+    "relogio.hide": {
+      "queue": "relogio",
+      "steps": [
+        {
+          "play": "relogio.out"
+        }
+      ]
+    },
+    "gc.play_text_enter": [
+      {
+        "if": {
+          "and": [
+            {
+              "notEmpty": "layers.gc_linha1.text"
+            },
+            {
+              "notEmpty": "layers.gc_linha2.text"
+            }
+          ]
+        },
+        "then": [
+          {
+            "play": "gc.text.in_both"
+          }
+        ],
+        "else": [
+          {
+            "if": {
+              "notEmpty": "layers.gc_linha1.text"
+            },
+            "then": [
+              {
+                "play": "gc.text.in_line1_only"
+              }
+            ],
+            "else": [
+              {
+                "play": "gc.text.in_line2_only"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "gc.commit_active": [
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            1
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc1_linha1",
+              "gc1_linha2"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            2
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc2_linha1",
+              "gc2_linha2"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            3
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc3_linha1",
+              "gc3_linha2"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            4
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc4_linha1",
+              "gc4_linha2"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            5
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc5_linha1",
+              "gc5_linha2"
+            ]
+          }
+        ]
+      }
+    ],
+    "gc.open_text_sequence": [
+      {
+        "setVar": "gc_state",
+        "value": "open"
+      },
+      {
+        "call": "gc.commit_active"
+      },
+      {
+        "play": "gc.bar.in"
+      },
+      {
+        "call": "gc.play_text_enter",
+        "delay": 0.16
+      }
+    ],
+    "gc.show_logo": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "eq": [
+              "vars.gc_state",
+              "closed"
+            ]
+          },
+          "then": [
+            {
+              "setVar": "gc_state",
+              "value": "logo"
+            },
+            {
+              "play": "gc.logo.in"
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_1": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc1_linha1"
+              },
+              {
+                "empty": "controls.gc1_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 1
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 1
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc1_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc1_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 1
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc1_linha1",
+                            "gc1_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_2": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc2_linha1"
+              },
+              {
+                "empty": "controls.gc2_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 2
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 2
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc2_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc2_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 2
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc2_linha1",
+                            "gc2_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_3": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc3_linha1"
+              },
+              {
+                "empty": "controls.gc3_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 3
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 3
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc3_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc3_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 3
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc3_linha1",
+                            "gc3_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_4": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc4_linha1"
+              },
+              {
+                "empty": "controls.gc4_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 4
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 4
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc4_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc4_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 4
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc4_linha1",
+                            "gc4_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_5": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc5_linha1"
+              },
+              {
+                "empty": "controls.gc5_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 5
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 5
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc5_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc5_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 5
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc5_linha1",
+                            "gc5_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.hide_text": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "eq": [
+              "vars.gc_state",
+              "open"
+            ]
+          },
+          "then": [
+            {
+              "setVar": "gc_state",
+              "value": "logo"
+            },
+            {
+              "play": "gc.text.out"
+            }
+          ]
+        }
+      ]
+    },
+    "gc.hide_all": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "eq": [
+              "vars.gc_state",
+              "open"
+            ]
+          },
+          "then": [
+            {
+              "setVar": "gc_state",
+              "value": "closed"
+            },
+            {
+              "play": "gc.text.out"
+            },
+            {
+              "play": "gc.logo.out",
+              "after": "gc.text.out"
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "logo"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "gc_state",
+                  "value": "closed"
+                },
+                {
+                  "play": "gc.logo.out"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

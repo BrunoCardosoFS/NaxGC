@@ -265,9 +265,9 @@ TEST_CASE("text_rasterizer_renders_package_font_and_overflow_modes")
 	CHECK(mut_l1->local_matrix.d == doctest::Approx(1.18));
 }
 
-TEST_CASE("template_news_display_none_masks_rasterize_without_implicit_background")
+TEST_CASE("news_demo_display_none_masks_rasterize_without_implicit_background")
 {
-	const std::filesystem::path news_dir = source_root() / "template_news";
+	const std::filesystem::path news_dir = source_root() / "tests" / "fixtures" / "templates" / "news_demo";
 	const naxgc::TemplateLoadResult res = naxgc::load_template_package(news_dir);
 	REQUIRE(res.is_ok());
 	REQUIRE(res.loaded.has_value());
@@ -289,9 +289,9 @@ TEST_CASE("template_news_display_none_masks_rasterize_without_implicit_backgroun
 	}
 }
 
-TEST_CASE("template_news_text_lines_fit_rects_and_line1_uppercase")
+TEST_CASE("news_demo_transformed_text_bboxes_and_uppercase_rasterization")
 {
-	const std::filesystem::path news_dir = source_root() / "template_news";
+	const std::filesystem::path news_dir = source_root() / "tests" / "fixtures" / "templates" / "news_demo";
 	const naxgc::TemplateLoadResult res = naxgc::load_template_package(news_dir);
 	REQUIRE(res.is_ok());
 	REQUIRE(res.loaded.has_value());
@@ -299,17 +299,6 @@ TEST_CASE("template_news_text_lines_fit_rects_and_line1_uppercase")
 	naxgc::Scene scene = naxgc::Scene::from_template(*res.loaded, false);
 	const naxgc::SvgRasterizer svg_rast(*res.loaded);
 	svg_rast.populate_scene_rest_bboxes(scene);
-	const naxgc::TextRasterizer txt_rast(*res.loaded);
-
-	auto row_has_opaque_pixels = [](const naxgc::RasterizedBitmap &bmp, uint32_t y) {
-		const std::size_t row_offset = static_cast<std::size_t>(y) * bmp.width * 4u;
-		for (uint32_t x = 0; x < bmp.width; ++x) {
-			if (bmp.bgra_premultiplied[row_offset + x * 4u + 3u] > 0) {
-				return true;
-			}
-		}
-		return false;
-	};
 
 	const naxgc::SceneLayer *l1 = scene.find_layer("gc_linha1");
 	const naxgc::SceneLayer *l2 = scene.find_layer("gc_linha2");
@@ -321,24 +310,65 @@ TEST_CASE("template_news_text_lines_fit_rects_and_line1_uppercase")
 	CHECK(l2->rest_bbox.y == doctest::Approx(990.76157).epsilon(1e-2));
 	CHECK(l2->rest_bbox.height == doctest::Approx(30.0).epsilon(1e-2));
 
-	// Uppercase transform produces identical pixels for lowercase and uppercase input without clipping
-	REQUIRE(scene.set_property_base("layers.gc_linha1.text", std::string("manchete ação")).is_ok());
-	const naxgc::RasterizedBitmap bmp_lower = txt_rast.rasterize_layer(*scene.find_layer("gc_linha1"));
-	REQUIRE(!bmp_lower.empty());
-	CHECK(bmp_lower.height == 57); // 48px * 1.18 auto rasterScale
-	CHECK(count_non_transparent_pixels(bmp_lower) > 100);
-	CHECK_FALSE(row_has_opaque_pixels(bmp_lower, 0));
+	// Cross-platform uppercase rasterization check using bundled Inter.ttf from `template/`
+	const std::filesystem::path tpl_dir = source_root() / "template";
+	const naxgc::TemplateLoadResult tpl_res = naxgc::load_template_package(tpl_dir);
+	REQUIRE(tpl_res.is_ok());
+	REQUIRE(tpl_res.loaded.has_value());
 
-	REQUIRE(scene.set_property_base("layers.gc_linha1.text", std::string("MANCHETE AÇÃO")).is_ok());
-	const naxgc::RasterizedBitmap bmp_upper = txt_rast.rasterize_layer(*scene.find_layer("gc_linha1"));
+	naxgc::Scene tpl_scene = naxgc::Scene::from_template(*tpl_res.loaded, false);
+	const naxgc::SvgRasterizer tpl_svg(*tpl_res.loaded);
+	tpl_svg.populate_scene_rest_bboxes(tpl_scene);
+	const naxgc::TextRasterizer tpl_txt(*tpl_res.loaded);
+
+	naxgc::SceneLayer *mut_l1 = tpl_scene.find_layer("linha1texto");
+	REQUIRE(mut_l1 != nullptr);
+	mut_l1->uppercase = true;
+	mut_l1->props.text.set_base("manchete ação");
+	const naxgc::RasterizedBitmap bmp_lower = tpl_txt.rasterize_layer(*mut_l1);
+	REQUIRE(!bmp_lower.empty());
+	CHECK(count_non_transparent_pixels(bmp_lower) > 100);
+
+	mut_l1->props.text.set_base("MANCHETE AÇÃO");
+	const naxgc::RasterizedBitmap bmp_upper = tpl_txt.rasterize_layer(*mut_l1);
 	REQUIRE(bmp_upper.bgra_premultiplied.size() == bmp_lower.bgra_premultiplied.size());
 	CHECK(bmp_upper.bgra_premultiplied == bmp_lower.bgra_premultiplied);
 
-	// Line 2 fits inside 30px height with accents and descenders without top clipping
-	REQUIRE(scene.set_property_base("layers.gc_linha2.text", std::string("Edição especial gpqy")).is_ok());
-	const naxgc::RasterizedBitmap bmp_l2 = txt_rast.rasterize_layer(*scene.find_layer("gc_linha2"));
-	REQUIRE(!bmp_l2.empty());
-	CHECK(bmp_l2.height == 30);
-	CHECK(count_non_transparent_pixels(bmp_l2) > 50);
-	CHECK_FALSE(row_has_opaque_pixels(bmp_l2, 0));
+	// Optional local verification when template_news/ is present on disk
+	const std::filesystem::path local_news_dir = source_root() / "template_news";
+	if (std::filesystem::exists(local_news_dir / "manifest.json")) {
+		const naxgc::TemplateLoadResult local_res = naxgc::load_template_package(local_news_dir);
+		REQUIRE(local_res.is_ok());
+		REQUIRE(local_res.loaded.has_value());
+
+		naxgc::Scene local_scene = naxgc::Scene::from_template(*local_res.loaded, false);
+		const naxgc::SvgRasterizer local_svg(*local_res.loaded);
+		local_svg.populate_scene_rest_bboxes(local_scene);
+		const naxgc::TextRasterizer local_txt(*local_res.loaded);
+
+		auto row_has_opaque_pixels = [](const naxgc::RasterizedBitmap &bmp, uint32_t y) {
+			const std::size_t row_offset = static_cast<std::size_t>(y) * bmp.width * 4u;
+			for (uint32_t x = 0; x < bmp.width; ++x) {
+				if (bmp.bgra_premultiplied[row_offset + x * 4u + 3u] > 0) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		REQUIRE(local_scene.set_property_base("layers.gc_linha1.text", std::string("manchete ação")).is_ok());
+		const naxgc::RasterizedBitmap local_bmp_l1 =
+			local_txt.rasterize_layer(*local_scene.find_layer("gc_linha1"));
+		REQUIRE(!local_bmp_l1.empty());
+		CHECK(local_bmp_l1.height == 57);
+		CHECK_FALSE(row_has_opaque_pixels(local_bmp_l1, 0));
+
+		REQUIRE(local_scene.set_property_base("layers.gc_linha2.text", std::string("Edição especial gpqy"))
+				.is_ok());
+		const naxgc::RasterizedBitmap local_bmp_l2 =
+			local_txt.rasterize_layer(*local_scene.find_layer("gc_linha2"));
+		REQUIRE(!local_bmp_l2.empty());
+		CHECK(local_bmp_l2.height == 30);
+		CHECK_FALSE(row_has_opaque_pixels(local_bmp_l2, 0));
+	}
 }

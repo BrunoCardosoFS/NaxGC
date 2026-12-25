@@ -351,9 +351,10 @@ TEST_CASE("ControlFactory widgets stay synchronized with WebSocket updates witho
 	engine->unsubscribe(&sink);
 }
 
-TEST_CASE("ControlFactory builds template_news panel and flushes buffered text on button click")
+TEST_CASE("ControlFactory builds news_demo multi-slot panel and flushes buffered text on button click")
 {
-	const std::filesystem::path news_dir = std::filesystem::path(NAXGC_SOURCE_DIR) / "template_news";
+	const std::filesystem::path news_dir =
+		std::filesystem::path(NAXGC_SOURCE_DIR) / "tests" / "fixtures" / "templates" / "news_demo";
 	auto engine = std::make_shared<Engine>();
 	REQUIRE(engine->load_template(news_dir).is_ok());
 	engine->wait_for_pending_loads();

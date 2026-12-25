@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" version="1.1" xmlns="http://www.w3.org/2000/svg">
+  <g id="g65">
+    <rect id="rect9" x="70" y="895" width="1780" height="155" fill="#2563eb" />
+    <rect id="rect6" x="70" y="900" width="1780" height="150" fill="#040b20" />
+    <rect id="rect8" style="display:none" x="70" y="900" width="300" height="150" fill="#040b20" />
+    <path id="path11" d="m 370.75,931.2838 v 87.4324" fill="none" stroke="#ffffff" stroke-width="1.5" />
+    <g id="g8">
+      <rect x="120" y="925" width="200" height="100" fill="#ffffff" />
+    </g>
+    <rect id="rect11" style="display:none" x="411.5" y="900" width="1438.5" height="150" fill="#040b20" />
+    <rect id="rect63" x="411.5" y="996.7616" width="1398.5" height="30" transform="translate(0,-6.0000305)" fill="#ffffff" />
+    <rect id="rect62" x="411.5" y="935.23846" width="1398.5" height="48" transform="translate(0,-6.0000305)" fill="#ffffff" />
+  </g>
+  <g id="g64">
+    <rect id="txt_logo_aovivo" x="67.158859" y="144" width="89.400002" height="24" fill="#ffffff" />
+    <g id="g52">
+      <rect x="70" y="50" width="84" height="84" fill="#cbd5e1" />
+    </g>
+    <g id="g23">
+      <rect x="70" y="50" width="84" height="84" fill="#2563eb" />
+    </g>
+  </g>
+  <g id="g56">
+    <rect id="rect8-9" x="1723.4662" y="50" width="126.53374" height="52" fill="#2563eb" />
+    <rect id="rect55" x="1723.4662" y="50" width="126.53374" height="50" fill="#040b20" />
+    <rect id="rect64" x="1723.4662" y="60" width="126.53374" height="30" fill="#ffffff" />
+  </g>
+  <g id="g69">
+    <rect id="rect69" style="display:none" x="70" y="895" width="1780" height="155" fill="#ffffff" />
+    <rect id="rect68" style="display:none" x="70" y="900" width="1780" height="150" fill="#ffffff" />
+    <rect id="rect67" style="display:none" x="1723.4662" y="50" width="126.53374" height="52" fill="#ffffff" />
+    <rect id="rect66" style="display:none" x="1723.4662" y="50" width="126.53374" height="50" fill="#ffffff" />
+    <rect id="rect65" style="display:none" x="67.158859" y="127.67274" width="89.400002" height="41.185028" fill="#ffffff" />
+  </g>
+</svg>

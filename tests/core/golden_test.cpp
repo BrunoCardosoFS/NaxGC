@@ -43,12 +43,12 @@ std::filesystem::path get_template_dir()
 #endif
 }
 
-std::filesystem::path get_template_news_dir()
+std::filesystem::path get_news_demo_fixture_dir()
 {
 #ifdef NAXGC_SOURCE_DIR
-	return std::filesystem::path(NAXGC_SOURCE_DIR) / "template_news";
+	return std::filesystem::path(NAXGC_SOURCE_DIR) / "tests" / "fixtures" / "templates" / "news_demo";
 #else
-	return std::filesystem::path("template_news");
+	return std::filesystem::path("tests/fixtures/templates/news_demo");
 #endif
 }
 
@@ -210,13 +210,13 @@ TEST_SUITE("core::anim::golden")
 		CHECK(!animator.is_clip_active("loop_vivo"));
 	}
 
-	TEST_CASE("template_news full choreography, buffered edits, empty lines, clock, and interruptions")
+	TEST_CASE("news_demo full choreography, buffered edits, empty lines, clock, and queues")
 	{
 		Engine engine;
 		std::time_t mock_time = 1700000040;
 		engine.set_clock_provider([&mock_time]() { return mock_time; });
 
-		REQUIRE(engine.load_template(get_template_news_dir()).is_ok());
+		REQUIRE(engine.load_template(get_news_demo_fixture_dir()).is_ok());
 		engine.wait_for_pending_loads();
 		engine.tick(1.0f / 60.0f);
 

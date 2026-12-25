@@ -277,13 +277,14 @@ TEST_SUITE("core::anim::animator")
 		m.states.emplace("test_state", st);
 
 		// Define an action with delay
-		std::vector<ActionStepDef> steps;
+		naxgc::ActionDef delayed_act;
+		delayed_act.name = "apply_delayed";
 		ActionStepDef step1;
 		step1.type = ActionStepType::Set;
 		step1.target = "test_state";
 		step1.delay = 0.5;
-		steps.push_back(step1);
-		m.actions.emplace("apply_delayed", steps);
+		delayed_act.steps.push_back(step1);
+		m.actions.emplace("apply_delayed", std::move(delayed_act));
 
 		Scene scene = Scene::from_template(tpl);
 		Animator animator;
@@ -409,4 +410,196 @@ TEST_SUITE("core::anim::animator")
 		CHECK(box->props.x.base == doctest::Approx(10.0));
 		CHECK(!box->props.x.animated.has_value());
 	}
+}
+
+TEST_CASE("animator_collect_active_clips_debug_reports_times_durations_and_loops")
+{
+	naxgc::Manifest m;
+	m.canvas = {1920, 1080, 60.0};
+	naxgc::LayerDef box;
+	box.name = "box";
+	box.type = naxgc::LayerType::Svg;
+	box.id = "box";
+	m.layers["box"] = box;
+
+	naxgc::ClipDef slide;
+	slide.name = "slide";
+	naxgc::TrackDef tr;
+	tr.layer = "box";
+	tr.prop = "x";
+	tr.from = naxgc::PropertyValue{0.0};
+	tr.to = naxgc::PropertyValue{100.0};
+	tr.dur = 1.0;
+	slide.tracks.push_back(tr);
+	m.animations["slide"] = slide;
+
+	naxgc::ClipDef pulse;
+	pulse.name = "pulse";
+	pulse.loop = true;
+	pulse.duration = 2.0;
+	naxgc::TrackDef tr2;
+	tr2.layer = "box";
+	tr2.prop = "opacity";
+	tr2.from = naxgc::PropertyValue{1.0};
+	tr2.to = naxgc::PropertyValue{0.5};
+	tr2.dur = 2.0;
+	pulse.tracks.push_back(tr2);
+	m.animations["pulse"] = pulse;
+
+	naxgc::LoadedTemplate tpl;
+	tpl.manifest = m;
+	naxgc::Scene scene = naxgc::Scene::from_template(tpl, false);
+
+	naxgc::Animator anim;
+	anim.set_target(&m, &scene, false);
+	REQUIRE(anim.play("slide").is_ok());
+	REQUIRE(anim.play("pulse").is_ok());
+
+	anim.tick(0.1);
+	anim.tick(0.1);
+	anim.tick(0.05);
+
+	std::vector<naxgc::ActiveClipDebugInfo> info;
+	info.reserve(8);
+	const void *initial_ptr = info.data();
+	anim.collect_active_clips_debug(info);
+
+	REQUIRE(info.size() == 2);
+	CHECK(info.data() == initial_ptr);
+	CHECK(info[0].name == "slide");
+	CHECK(info[0].time == doctest::Approx(0.25));
+	CHECK(info[0].duration == doctest::Approx(1.0));
+	CHECK_FALSE(info[0].loop);
+
+	CHECK(info[1].name == "pulse");
+	CHECK(info[1].time == doctest::Approx(0.25));
+	CHECK(info[1].duration == doctest::Approx(2.0));
+	CHECK(info[1].loop);
+
+	REQUIRE(anim.stop("slide").is_ok());
+	anim.tick(0.016);
+	anim.collect_active_clips_debug(info);
+	REQUIRE(info.size() == 1);
+	CHECK(info[0].name == "pulse");
+}
+
+TEST_CASE("Action queues default to queued execution, isolate lanes, ignore loops, and support interrupt")
+{
+	naxgc::Manifest m;
+	m.schema = 1;
+	m.meta.id = "test.queues";
+	m.meta.name = "Queue Test";
+	m.canvas = {1920, 1080, 60.0};
+
+	naxgc::LayerDef box;
+	box.name = "box";
+	box.type = naxgc::LayerType::Svg;
+	box.id = "box";
+	m.layers["box"] = box;
+	m.layer_declaration_order.push_back("box");
+
+	naxgc::LayerDef clock_layer;
+	clock_layer.name = "clock_box";
+	clock_layer.type = naxgc::LayerType::Svg;
+	clock_layer.id = "clock_box";
+	m.layers["clock_box"] = clock_layer;
+	m.layer_declaration_order.push_back("clock_box");
+
+	naxgc::ClipDef enter;
+	enter.name = "enter";
+	enter.tracks.push_back(naxgc::TrackDef{"", "box", "x", 0.0, 100.0, {}, false, 0.0, 0.5});
+	m.animations["enter"] = enter;
+
+	naxgc::ClipDef exit;
+	exit.name = "exit";
+	exit.tracks.push_back(naxgc::TrackDef{"", "box", "x", std::nullopt, 0.0, {}, false, 0.0, 0.4});
+	m.animations["exit"] = exit;
+
+	naxgc::ClipDef clock_in;
+	clock_in.name = "clock_in";
+	clock_in.tracks.push_back(naxgc::TrackDef{"", "clock_box", "opacity", 0.0, 1.0, {}, false, 0.0, 0.3});
+	m.animations["clock_in"] = clock_in;
+
+	naxgc::ClipDef looper;
+	looper.name = "looper";
+	looper.loop = true;
+	looper.duration = 1.0;
+	looper.tracks.push_back(naxgc::TrackDef{"", "box", "opacity", 1.0, 0.5, {}, false, 0.0, 1.0});
+	m.animations["looper"] = looper;
+
+	naxgc::ActionDef act_enter;
+	act_enter.name = "enter";
+	act_enter.queue = "main";
+	act_enter.policy = naxgc::ActionPolicy::Queue;
+	act_enter.steps.push_back(naxgc::ActionStepDef{"", naxgc::ActionStepType::Play, "looper"});
+	act_enter.steps.push_back(naxgc::ActionStepDef{"", naxgc::ActionStepType::Play, "enter"});
+	m.actions["enter"] = act_enter;
+
+	naxgc::ActionDef act_exit;
+	act_exit.name = "exit";
+	act_exit.queue = "main";
+	act_exit.policy = naxgc::ActionPolicy::Queue;
+	act_exit.steps.push_back(naxgc::ActionStepDef{"", naxgc::ActionStepType::Play, "exit"});
+	m.actions["exit"] = act_exit;
+
+	naxgc::ActionDef act_clock;
+	act_clock.name = "clock";
+	act_clock.queue = "clock";
+	act_clock.policy = naxgc::ActionPolicy::Queue;
+	act_clock.steps.push_back(naxgc::ActionStepDef{"", naxgc::ActionStepType::Play, "clock_in"});
+	m.actions["clock"] = act_clock;
+
+	naxgc::ActionDef act_interrupt;
+	act_interrupt.name = "panic_exit";
+	act_interrupt.queue = "main";
+	act_interrupt.policy = naxgc::ActionPolicy::Interrupt;
+	act_interrupt.steps.push_back(naxgc::ActionStepDef{"", naxgc::ActionStepType::Play, "exit"});
+	m.actions["panic_exit"] = act_interrupt;
+
+	naxgc::LoadedTemplate tpl;
+	tpl.manifest = m;
+	naxgc::Scene scene = naxgc::Scene::from_template(tpl, false);
+
+	naxgc::Animator anim;
+	anim.set_max_dt(std::nullopt);
+	anim.set_target(&m, &scene, false);
+
+	// 1. Trigger enter (starts looper + enter in queue "main"), then immediately trigger exit ("main") & clock ("clock")
+	REQUIRE(anim.run_action("enter").is_ok());
+	REQUIRE(anim.run_action("exit").is_ok());
+	REQUIRE(anim.run_action("clock").is_ok());
+
+	// At t=0.25: "enter" is still active (NOT interrupted by "exit"), while "clock_in" runs in parallel!
+	anim.tick(0.25);
+	CHECK(anim.is_clip_active("enter"));
+	CHECK(!anim.is_clip_active("exit"));
+	CHECK(anim.is_clip_active("clock_in"));
+	CHECK(std::get<double>(scene.get_layer_property_effective("box", "x").value()) == doctest::Approx(50.0));
+	CHECK(std::get<double>(scene.get_layer_property_effective("clock_box", "opacity").value()) > 0.8);
+
+	// At t=0.50: "enter" completes and "exit" automatically drains & starts on the same tick; looper remains active
+	anim.tick(0.25);
+	CHECK(!anim.is_clip_active("enter"));
+	CHECK(anim.is_clip_active("exit"));
+	CHECK(anim.is_clip_active("looper"));
+	CHECK(std::get<double>(scene.get_layer_property_effective("box", "x").value()) == doctest::Approx(100.0));
+
+	// At t=0.90: "exit" finishes cleanly at x=0 (looper never blocked "exit" from starting)
+	anim.tick(0.40);
+	CHECK(!anim.is_clip_active("exit"));
+	CHECK(anim.is_clip_active("looper"));
+	CHECK(std::get<double>(scene.get_layer_property_effective("box", "x").value()) == doctest::Approx(0.0));
+
+	// 2. Test explicit policy: "interrupt" cancels active non-looping clip in "main" immediately
+	REQUIRE(anim.run_action("enter").is_ok());
+	anim.tick(0.25);
+	CHECK(anim.is_clip_active("enter"));
+	CHECK(std::get<double>(scene.get_layer_property_effective("box", "x").value()) == doctest::Approx(50.0));
+
+	REQUIRE(anim.run_action("panic_exit").is_ok());
+	CHECK(anim.is_clip_active("exit"));
+	anim.tick(0.20);
+	CHECK(!anim.is_clip_active("enter"));
+	CHECK(anim.is_clip_active("exit"));
+	CHECK(std::get<double>(scene.get_layer_property_effective("box", "x").value()) == doctest::Approx(25.0));
 }

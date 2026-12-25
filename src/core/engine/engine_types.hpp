@@ -20,6 +20,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -51,7 +53,7 @@ struct ControlKeyValue {
 	PropertyValue value;
 };
 
-using ControlValueMap = std::unordered_map<std::string, PropertyValue>;
+using ControlValueMap = std::map<std::string, PropertyValue, std::less<>>;
 using PersistedControlsByTemplate = std::unordered_map<std::string, ControlValueMap>;
 
 struct TemplateInfo {

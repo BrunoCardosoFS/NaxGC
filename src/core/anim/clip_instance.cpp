@@ -24,13 +24,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 namespace naxgc {
 
 ClipInstance::ClipInstance(uint64_t id, const ClipDef &def, const Scene &scene, double start_time, double speed,
-			   TriggerMode mode, std::optional<uint64_t> parent_id)
+			   TriggerMode mode, std::optional<uint64_t> parent_id, std::string_view queue_name)
 	: id_(id),
 	  clip_def_(&def),
 	  local_time_(start_time),
 	  speed_(speed),
 	  mode_(mode),
-	  parent_id_(parent_id)
+	  parent_id_(parent_id),
+	  queue_name_(queue_name)
 {
 	track_states_.reserve(clip_def_->tracks.size());
 	for (std::size_t i = 0; i < clip_def_->tracks.size(); ++i) {
@@ -103,6 +104,7 @@ void ClipInstance::check_triggers(double t_old, double t_new, std::vector<Trigge
 				child_speed,
 				trig.mode,
 				id_,
+				(trig.mode == TriggerMode::Linked) ? queue_name_ : std::string_view{},
 			});
 		}
 	}

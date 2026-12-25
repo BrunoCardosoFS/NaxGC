@@ -99,33 +99,95 @@ Result<PropertyValue> coerce_property_for_manifest(const Manifest &manifest, std
 	return Result<PropertyValue>::ok(std::move(value));
 }
 
+std::size_t write_digits(char *dst, std::size_t cap, std::size_t pos, int value, int width) noexcept
+{
+	if (pos + static_cast<std::size_t>(width) > cap) {
+		return pos;
+	}
+	int v = (value < 0) ? 0 : value;
+	for (int i = width - 1; i >= 0; --i) {
+		dst[pos + static_cast<std::size_t>(i)] = static_cast<char>('0' + (v % 10));
+		v /= 10;
+	}
+	return pos + static_cast<std::size_t>(width);
+}
+
+std::size_t format_clock_time(std::string_view fmt, const std::tm &tm_val, char *out, std::size_t out_cap) noexcept
+{
+	std::size_t pos = 0;
+	std::size_t i = 0;
+	while (i < fmt.size() && pos < out_cap) {
+		const std::string_view rem = fmt.substr(i);
+		if (rem.rfind("YYYY", 0) == 0) {
+			pos = write_digits(out, out_cap, pos, tm_val.tm_year + 1900, 4);
+			i += 4;
+		} else if (rem.rfind("MM", 0) == 0) {
+			pos = write_digits(out, out_cap, pos, tm_val.tm_mon + 1, 2);
+			i += 2;
+		} else if (rem.rfind("DD", 0) == 0) {
+			pos = write_digits(out, out_cap, pos, tm_val.tm_mday, 2);
+			i += 2;
+		} else if (rem.rfind("HH", 0) == 0) {
+			pos = write_digits(out, out_cap, pos, tm_val.tm_hour, 2);
+			i += 2;
+		} else if (rem.rfind("hh", 0) == 0) {
+			int h12 = tm_val.tm_hour % 12;
+			if (h12 == 0) {
+				h12 = 12;
+			}
+			pos = write_digits(out, out_cap, pos, h12, 2);
+			i += 2;
+		} else if (rem.rfind("mm", 0) == 0) {
+			pos = write_digits(out, out_cap, pos, tm_val.tm_min, 2);
+			i += 2;
+		} else if (rem.rfind("ss", 0) == 0) {
+			pos = write_digits(out, out_cap, pos, tm_val.tm_sec, 2);
+			i += 2;
+		} else if (rem[0] == 'A' || rem[0] == 'a') {
+			const bool pm = (tm_val.tm_hour >= 12);
+			const char *ampm = (rem[0] == 'A') ? (pm ? "PM" : "AM") : (pm ? "pm" : "am");
+			if (pos + 2 <= out_cap) {
+				out[pos++] = ampm[0];
+				out[pos++] = ampm[1];
+			}
+			i += 1;
+		} else {
+			out[pos++] = rem[0];
+			i += 1;
+		}
+	}
+	return pos;
+}
+
 std::string apply_control_to_scene(Scene &scene, const ControlDef &ctrl, const PropertyValue &val)
 {
 	std::string primary_path;
-	if (ctrl.type == ControlType::Dropdown) {
-		bool applied_state = false;
-		if (const auto *state_str = std::get_if<std::string>(&val)) {
-			for (const auto &opt : ctrl.options) {
-				if (opt.apply.has_value() && *opt.apply == *state_str) {
-					scene.apply_state(*opt.apply);
-					applied_state = true;
-					break;
+	if (!ctrl.buffered) {
+		if (ctrl.type == ControlType::Dropdown) {
+			bool applied_state = false;
+			if (const auto *state_str = std::get_if<std::string>(&val)) {
+				for (const auto &opt : ctrl.options) {
+					if (opt.apply.has_value() && *opt.apply == *state_str) {
+						scene.apply_state(*opt.apply);
+						applied_state = true;
+						break;
+					}
 				}
 			}
-		}
-		if (!applied_state) {
+			if (!applied_state) {
+				for (const std::string &bind : ctrl.binds) {
+					scene.set_property_base(bind, val);
+					if (primary_path.empty()) {
+						primary_path = bind;
+					}
+				}
+			}
+		} else {
 			for (const std::string &bind : ctrl.binds) {
 				scene.set_property_base(bind, val);
 				if (primary_path.empty()) {
 					primary_path = bind;
 				}
-			}
-		}
-	} else {
-		for (const std::string &bind : ctrl.binds) {
-			scene.set_property_base(bind, val);
-			if (primary_path.empty()) {
-				primary_path = bind;
 			}
 		}
 	}
@@ -358,6 +420,9 @@ Engine::Engine(std::size_t queue_capacity)
 	callbacks.on_state_applied = [this](std::string_view state_name) {
 		sync_controls_for_state(state_name, current_state_origin_);
 	};
+	callbacks.on_commit_controls = [this](const ActionStepDef &step) {
+		commit_controls_in_tick(step);
+	};
 	animator_.set_event_callbacks(std::move(callbacks));
 }
 
@@ -574,6 +639,14 @@ void Engine::set_template_applied_hook(TemplateAppliedHook hook)
 	template_applied_hook_ = std::move(hook);
 }
 
+void Engine::set_clock_provider(ClockProvider provider)
+{
+	std::lock_guard<std::mutex> lock(clock_mutex_);
+	clock_provider_ = std::move(provider);
+	has_custom_clock_.store(static_cast<bool>(clock_provider_), std::memory_order_release);
+	clock_provider_gen_.fetch_add(1, std::memory_order_release);
+}
+
 Result<PropertyValue> Engine::validate_control_value(const Manifest &manifest, std::string_view key,
 						     PropertyValue value) const
 {
@@ -608,6 +681,22 @@ Result<void> Engine::set_control(std::string_view key, PropertyValue value, Chan
 	}
 
 	return queue_.push(CmdSetControl{std::string(key), std::move(validated.value()), origin});
+}
+
+Result<void> Engine::toggle_control(std::string_view key, ChangeOrigin origin)
+{
+	const auto tpl = active_template();
+	if (!tpl) {
+		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
+	}
+	const ControlDef *ctrl = find_control_def(tpl->manifest, key);
+	if (!ctrl) {
+		return Result<void>::err(Error{"NXG-R001", "control '" + std::string(key) + "' does not exist"});
+	}
+	if (ctrl->type != ControlType::Toggle) {
+		return Result<void>::err(Error{"NXG-R002", "control '" + std::string(key) + "' is not a toggle"});
+	}
+	return queue_.push(CmdToggleControl{std::string(key), origin});
 }
 
 Result<void> Engine::set_property(std::string_view path, PropertyValue value, ChangeOrigin origin)
@@ -800,6 +889,7 @@ void Engine::clear_active_template_on_tick()
 	active_template_.reset();
 	active_directory_.clear();
 	scene_ = Scene{};
+	last_clock_epoch_sec_ = -1;
 	if (template_applied_hook_) {
 		template_applied_hook_(nullptr, nullptr, scene_);
 	}
@@ -820,8 +910,21 @@ void Engine::apply_control_in_tick(std::string_view key, PropertyValue val, Chan
 		return;
 	}
 
+	bool prev_toggle_val = false;
+	if (ctrl->type == ControlType::Toggle) {
+		if (const PropertyValue *prev_pv = scene_.find_control_value(key)) {
+			if (const auto *b = std::get_if<bool>(prev_pv)) {
+				prev_toggle_val = *b;
+			}
+		} else if (ctrl->default_value.has_value()) {
+			if (const auto *b = std::get_if<bool>(&*ctrl->default_value)) {
+				prev_toggle_val = *b;
+			}
+		}
+	}
+
 	std::optional<std::string> applied_state_name;
-	if (ctrl->type == ControlType::Dropdown) {
+	if (!ctrl->buffered && ctrl->type == ControlType::Dropdown) {
 		if (const auto *state_str = std::get_if<std::string>(&val)) {
 			for (const auto &opt : ctrl->options) {
 				if (opt.apply.has_value() && *opt.apply == *state_str) {
@@ -845,6 +948,91 @@ void Engine::apply_control_in_tick(std::string_view key, PropertyValue val, Chan
 
 	if (applied_state_name.has_value()) {
 		sync_controls_for_state(*applied_state_name, origin, key);
+	}
+
+	if (ctrl->type == ControlType::Toggle) {
+		if (const auto *new_b = std::get_if<bool>(&val)) {
+			if (*new_b != prev_toggle_val) {
+				const std::optional<std::string> &act = *new_b ? ctrl->on_action : ctrl->off_action;
+				if (act.has_value()) {
+					const ChangeOrigin saved_origin = current_state_origin_;
+					current_state_origin_ = ChangeOrigin::Action;
+					animator_.run_action(*act);
+					current_state_origin_ = saved_origin;
+				}
+			}
+		}
+	}
+}
+
+void Engine::commit_controls_in_tick(const ActionStepDef &step)
+{
+	if (!active_template_ || !active_template_->manifest.panel.has_value()) {
+		return;
+	}
+
+	for (const auto &sec : active_template_->manifest.panel->sections) {
+		for (const auto &ctrl : sec.controls) {
+			if (ctrl.key.empty() || ctrl.binds.empty()) {
+				continue;
+			}
+			const bool targeted = step.commit_all
+						      ? ctrl.buffered
+						      : (std::find(step.commit_keys.begin(), step.commit_keys.end(),
+								   ctrl.key) != step.commit_keys.end());
+			if (!targeted) {
+				continue;
+			}
+			const PropertyValue *staged = scene_.find_control_value(ctrl.key);
+			if (!staged) {
+				continue;
+			}
+			for (const std::string &bind : ctrl.binds) {
+				scene_.set_property_base(bind, *staged);
+			}
+		}
+	}
+
+	scene_.evaluate_transforms();
+	snapshot_dirty_ = true;
+}
+
+void Engine::update_clock_layers_in_tick()
+{
+	const uint64_t gen = clock_provider_gen_.load(std::memory_order_acquire);
+	std::time_t now = 0;
+	if (has_custom_clock_.load(std::memory_order_acquire)) {
+		std::lock_guard<std::mutex> lock(clock_mutex_);
+		now = clock_provider_ ? clock_provider_() : std::time(nullptr);
+	} else {
+		now = std::time(nullptr);
+	}
+
+	if (now == last_clock_epoch_sec_ && gen == last_clock_provider_gen_) {
+		return;
+	}
+	last_clock_epoch_sec_ = now;
+	last_clock_provider_gen_ = gen;
+
+	std::tm tm_val{};
+#ifdef _WIN32
+	if (localtime_s(&tm_val, &now) != 0) {
+		return;
+	}
+#else
+	if (localtime_r(&now, &tm_val) == nullptr) {
+		return;
+	}
+#endif
+
+	char buf[kMaxClockFormatLength * 2];
+	for (std::size_t i = 0; i < scene_.layers().size(); ++i) {
+		const SceneLayer &layer = scene_.layers()[i];
+		if (layer.clock_format.empty()) {
+			continue;
+		}
+		const std::size_t len = format_clock_time(layer.clock_format, tm_val, buf, sizeof(buf));
+		scene_.set_layer_clock_text_if_changed(i, std::string_view(buf, len));
 	}
 }
 
@@ -876,7 +1064,7 @@ void Engine::sync_controls_for_property(std::string_view path, const PropertyVal
 	if (manifest.panel.has_value()) {
 		for (const auto &sec : manifest.panel->sections) {
 			for (const auto &ctrl : sec.controls) {
-				if (ctrl.key.empty()) {
+				if (ctrl.key.empty() || ctrl.buffered) {
 					continue;
 				}
 				const bool bound = std::find(ctrl.binds.begin(), ctrl.binds.end(), path) !=
@@ -1043,7 +1231,7 @@ void Engine::apply_loaded_template(CmdApplyLoadedTemplate &cmd)
 	auto apply_saved_map = [&](const ControlValueMap &saved_map) {
 		for (const auto &[k, raw_v] : saved_map) {
 			const ControlDef *ctrl = find_control_def(active_template_->manifest, k);
-			if (!ctrl) {
+			if (!ctrl || !ctrl->persist) {
 				continue;
 			}
 			PropertyValue val = raw_v;
@@ -1065,6 +1253,7 @@ void Engine::apply_loaded_template(CmdApplyLoadedTemplate &cmd)
 		apply_saved_map(preserved_controls);
 	}
 
+	last_clock_epoch_sec_ = -1;
 	scene_.evaluate_transforms();
 	++template_generation_;
 	snapshot_dirty_ = true;
@@ -1083,6 +1272,27 @@ void Engine::tick(float seconds)
 				using T = std::decay_t<decltype(c)>;
 				if constexpr (std::is_same_v<T, CmdSetControl>) {
 					apply_control_in_tick(c.key, std::move(c.value), c.origin, true);
+				} else if constexpr (std::is_same_v<T, CmdToggleControl>) {
+					if (active_template_) {
+						const ControlDef *ctrl =
+							find_control_def(active_template_->manifest, c.key);
+						if (ctrl && ctrl->type == ControlType::Toggle) {
+							bool cur_val = false;
+							if (const PropertyValue *pv =
+								    scene_.find_control_value(c.key)) {
+								if (const auto *b = std::get_if<bool>(pv)) {
+									cur_val = *b;
+								}
+							} else if (ctrl->default_value.has_value()) {
+								if (const auto *b =
+									    std::get_if<bool>(&*ctrl->default_value)) {
+									cur_val = *b;
+								}
+							}
+							apply_control_in_tick(c.key, PropertyValue{!cur_val}, c.origin,
+									      true);
+						}
+					}
 				} else if constexpr (std::is_same_v<T, CmdSetProperty>) {
 					apply_property_in_tick(c.path, std::move(c.value), c.origin, true);
 				} else if constexpr (std::is_same_v<T, CmdSetMany>) {
@@ -1159,6 +1369,9 @@ void Engine::tick(float seconds)
 	drained_commands_.clear();
 
 	if (active_template_) {
+		if (scene_.has_clock_layers()) {
+			update_clock_layers_in_tick();
+		}
 		current_state_origin_ = ChangeOrigin::Action;
 		animator_.tick(static_cast<double>(seconds));
 		if (scene_.transforms_dirty()) {

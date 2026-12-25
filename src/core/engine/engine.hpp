@@ -22,6 +22,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -51,6 +52,7 @@ public:
 	using TemplatePrepareHook = std::function<std::shared_ptr<void>(const LoadedTemplate &)>;
 	using TemplateAppliedHook =
 		std::function<void(std::shared_ptr<const LoadedTemplate>, std::shared_ptr<void>, Scene &)>;
+	using ClockProvider = std::function<std::time_t()>;
 
 	explicit Engine(std::size_t queue_capacity = kDefaultCommandQueueCapacity);
 	~Engine();
@@ -78,6 +80,7 @@ public:
 
 	// --- Values / properties (thread-safe) ---
 	Result<void> set_control(std::string_view key, PropertyValue value, ChangeOrigin origin = ChangeOrigin::Ui);
+	Result<void> toggle_control(std::string_view key, ChangeOrigin origin = ChangeOrigin::Hotkey);
 	Result<void> set_property(std::string_view path, PropertyValue value, ChangeOrigin origin = ChangeOrigin::Ui);
 	Result<void> set_many(const std::vector<ControlKeyValue> &items, ChangeOrigin origin = ChangeOrigin::Ui);
 	Result<void> take(const std::vector<ControlKeyValue> &items, std::string_view action_name,
@@ -99,12 +102,14 @@ public:
 	// --- Graphics-thread loop (obs/ & test drivers only) ---
 	void set_template_prepare_hook(TemplatePrepareHook hook);
 	void set_template_applied_hook(TemplateAppliedHook hook);
+	void set_clock_provider(ClockProvider provider);
 	void tick(float seconds);
 
 	uint64_t tick_count() const noexcept { return tick_count_.load(std::memory_order_relaxed); }
 
 	Scene &scene() noexcept { return scene_; }
 	const Scene &scene() const noexcept { return scene_; }
+	const Animator &animator() const noexcept { return animator_; }
 
 private:
 	friend class SharedTemplateLoader;
@@ -127,6 +132,8 @@ private:
 	void sync_controls_for_state(std::string_view state_name, ChangeOrigin origin,
 				     std::string_view skip_control_key = {});
 	void reset_controls_in_tick(ChangeOrigin origin);
+	void commit_controls_in_tick(const ActionStepDef &step);
+	void update_clock_layers_in_tick();
 	void emit_event(EngineEvent ev);
 	void dispatch_pending_events();
 
@@ -152,6 +159,14 @@ private:
 	std::vector<Command> drained_commands_;
 
 	std::atomic<uint64_t> tick_count_{0};
+	std::time_t last_clock_epoch_sec_{-1};
+	uint64_t last_clock_provider_gen_{0};
+
+	// Optional clock override for deterministic testing
+	std::atomic<bool> has_custom_clock_{false};
+	std::atomic<uint64_t> clock_provider_gen_{0};
+	mutable std::mutex clock_mutex_;
+	ClockProvider clock_provider_;
 
 	// Thread-safe queue
 	CommandQueue queue_;

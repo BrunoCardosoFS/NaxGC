@@ -23,6 +23,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <string>
 #include <vector>
 
+#include "core/manifest/json_location.hpp"
 #include "core/manifest/manifest_parser.hpp"
 #include "core/manifest/manifest_validator.hpp"
 #include "core/util/color.hpp"
@@ -303,4 +304,256 @@ TEST_CASE("json_schema_file_is_present_and_valid_json")
 	REQUIRE(content.is_ok());
 	CHECK(naxgc::is_valid_utf8(content.value()));
 	CHECK(content.value().find("https://json-schema.org/draft/2020-12/schema") != std::string::npos);
+}
+
+TEST_CASE("json_location_index_resolves_paths_arrays_dots_and_duplicates")
+{
+	const std::string json_text = "{\r\n"
+				      "  \"schema\": 1,\r\n"
+				      "  \"meta\": { \"id\": \"tpl.loc\", \"name\": \"Escaped \\\"{}[]\\\"\" },\r\n"
+				      "  \"layers\": {\r\n"
+				      "    \"bg\": { \"type\": \"svg\", \"id\": \"bg\" },\r\n"
+				      "    \"bg\": { \"type\": \"svg\", \"id\": \"bg2\" }\r\n"
+				      "  },\r\n"
+				      "  \"animations\": {\r\n"
+				      "    \"linha1.in\": {\r\n"
+				      "      \"triggers\": [\r\n"
+				      "        { \"play\": \"other\" }\r\n"
+				      "      ]\r\n"
+				      "    }\r\n"
+				      "  }\r\n"
+				      "}\r\n";
+
+	const auto index = naxgc::JsonLocationIndex::build(json_text);
+	REQUIRE_FALSE(index.empty());
+
+	const auto schema_loc = index.find("schema");
+	REQUIRE(schema_loc.has_value());
+	CHECK(schema_loc->line == 2);
+	CHECK(schema_loc->column == 3);
+
+	const auto meta_name = index.find("meta.name");
+	REQUIRE(meta_name.has_value());
+	CHECK(meta_name->line == 3);
+
+	const auto first_bg = index.find("layers.bg", false);
+	REQUIRE(first_bg.has_value());
+	CHECK(first_bg->line == 5);
+
+	const auto dup_bg = index.find("layers.bg", true);
+	REQUIRE(dup_bg.has_value());
+	CHECK(dup_bg->line == 6);
+
+	const auto trig_loc = index.find("animations.linha1.in.triggers[0]");
+	REQUIRE(trig_loc.has_value());
+	CHECK(trig_loc->line == 11);
+	CHECK(trig_loc->column == 9);
+
+	// Fallback to nearest parent when pointing to a missing nested property
+	const auto missing_prop = index.find("animations.linha1.in.triggers[0].nonexistent");
+	REQUIRE(missing_prop.has_value());
+	CHECK(missing_prop->line == 11);
+
+	const auto missing_meta_field = index.find("meta.missingField");
+	REQUIRE(missing_meta_field.has_value());
+	CHECK(missing_meta_field->line == 3);
+}
+
+TEST_CASE("manifest_diagnostics_include_line_and_column_for_syntax_and_semantic_errors")
+{
+	SUBCASE("syntax_error_reports_exact_line_and_column")
+	{
+		const std::string bad_json = "{\n"
+					     "  \"schema\": 1,\n"
+					     "  \"meta\": { \"id\": \"a\", \"name\": \"b\" },\n"
+					     "  \"canvas\": { \"width\": 1920, \"height\": 1080, }\n"
+					     "}\n";
+		std::vector<naxgc::Diagnostic> diags;
+		const auto parsed = naxgc::parse_manifest_json(bad_json, diags);
+		CHECK_FALSE(parsed.has_value());
+		REQUIRE(diags.size() == 1);
+		CHECK(diags[0].code == "NXG-E001");
+		REQUIRE(diags[0].line.has_value());
+		REQUIRE(diags[0].column.has_value());
+		CHECK(*diags[0].line == 4);
+		CHECK(diags[0].format().find("(line 4, col ") != std::string::npos);
+	}
+
+	SUBCASE("parser_and_package_validation_attach_lines_and_columns")
+	{
+		const std::filesystem::path valid_dir = source_root() / "tests" / "fixtures" / "manifests" / "valid";
+		const std::string json_text = "{\n"
+					      "  \"schema\": 1,\n"
+					      "  \"meta\": { \"id\": \"loc.test\", \"name\": \"Loc Test\" },\n"
+					      "  \"canvas\": { \"width\": 1920, \"height\": 1080 },\n"
+					      "  \"svg\": \"layout.svg\",\n"
+					      "  \"unknownTop\": true,\n"
+					      "  \"layers\": {\n"
+					      "    \"bg\": { \"type\": \"svg\", \"id\": \"missing_svg_id\" },\n"
+					      "    \"bg\": { \"type\": \"svg\", \"id\": \"rect1\" }\n"
+					      "  },\n"
+					      "  \"animations\": {\n"
+					      "    \"a.in\": {\n"
+					      "      \"triggers\": [{ \"play\": \"a.in\", \"at\": 0 }]\n"
+					      "    }\n"
+					      "  }\n"
+					      "}\n";
+
+		std::vector<naxgc::Diagnostic> diags;
+		auto manifest = naxgc::parse_manifest_json(json_text, diags);
+		REQUIRE(manifest.has_value());
+
+		std::optional<naxgc::SvgInspectionResult> svg_info;
+		std::string svg_content;
+		naxgc::validate_manifest_package(*manifest, valid_dir, svg_info, svg_content, diags);
+		naxgc::attach_diagnostic_locations(diags, naxgc::JsonLocationIndex::build(json_text));
+
+		auto find_diag = [&](std::string_view code, std::string_view path) -> const naxgc::Diagnostic * {
+			for (const auto &d : diags) {
+				if (d.code == code && (path.empty() || d.json_path == path)) {
+					return &d;
+				}
+			}
+			return nullptr;
+		};
+
+		const auto *w004 = find_diag("NXG-W004", "unknownTop");
+		REQUIRE(w004 != nullptr);
+		REQUIRE(w004->line.has_value());
+		CHECK(*w004->line == 6);
+		CHECK(w004->format().find("NXG-W004 (line 6, col 3) unknownTop:") == 0);
+
+		const auto *e011 = find_diag("NXG-E011", "layers.bg");
+		REQUIRE(e011 != nullptr);
+		REQUIRE(e011->line.has_value());
+		CHECK(*e011->line == 9);
+
+		const auto *e021 = find_diag("NXG-E021", "animations.a.in.triggers[0]");
+		REQUIRE(e021 != nullptr);
+		REQUIRE(e021->line.has_value());
+		CHECK(*e021->line == 13);
+	}
+}
+
+TEST_CASE("template_news_package_validates_cleanly")
+{
+	const std::filesystem::path news_dir = source_root() / "template_news";
+	const naxgc::TemplateLoadResult res = naxgc::load_template_package(news_dir);
+	INFO("errors: ", res.errors().size(), " warnings: ", res.warnings().size());
+	for (const auto &d : res.diagnostics) {
+		INFO(d.format());
+	}
+	CHECK(res.is_ok());
+	CHECK(res.errors().empty());
+	CHECK(res.warnings().empty());
+	REQUIRE(res.loaded.has_value());
+	CHECK(res.loaded->manifest.meta.id == "naxgc.news.i3tv");
+	CHECK(res.loaded->manifest.vars.count("gc_state") == 1);
+}
+
+TEST_CASE("declarative_actions_vars_clock_and_scalex_validation")
+{
+	const std::filesystem::path valid_dir = source_root() / "tests" / "fixtures" / "manifests" / "valid";
+
+	SUBCASE("valid_new_features")
+	{
+		const std::string json_text = R"({
+			"schema": 1,
+			"meta": { "id": "test.adv", "name": "Adv" },
+			"canvas": { "width": 1920, "height": 1080 },
+			"svg": "layout.svg",
+			"vars": { "state": "closed", "flag": false },
+			"layers": {
+				"bg": { "type": "svg", "id": "barra" },
+				"lbl": { "type": "text", "id": "txt_titulo", "overflow": "scaleX", "clock": { "format": "HH:mm" } }
+			},
+			"states": {
+				"off": { "vars.state": "closed", "vars.flag": true, "layers.bg.opacity": 0 }
+			},
+			"panel": {
+				"sections": [{
+					"title": "Controls",
+					"controls": [
+						{ "key": "title", "type": "text", "buffered": true, "bind": "layers.lbl.text", "default": "" },
+						{ "key": "live", "type": "toggle", "default": false, "persist": false, "onAction": "go", "offAction": "stop_it", "hotkey": "Toggle Live" }
+					]
+				}]
+			},
+			"animations": {
+				"enter": { "tracks": [{ "layer": "bg", "prop": "opacity", "from": 0, "to": 1, "dur": 0.3 }] }
+			},
+			"actions": {
+				"go": [
+					{ "cancelGroup": "grp" },
+					{
+						"if": { "and": [{ "eq": ["vars.state", "closed"] }, { "not": { "clipActive": "enter" } }, { "empty": "controls.title" }] },
+						"then": [
+							{ "setVar": "state", "value": "open" },
+							{ "commit": "all" },
+							{ "play": "enter", "group": "grp" }
+						],
+						"else": [{ "commit": ["title"], "after": "enter", "group": "grp" }]
+					}
+				],
+				"stop_it": [{ "set": "off" }]
+			}
+		})";
+
+		std::vector<naxgc::Diagnostic> diags;
+		auto manifest = naxgc::parse_manifest_json(json_text, diags);
+		REQUIRE(manifest.has_value());
+		std::optional<naxgc::SvgInspectionResult> svg_info;
+		std::string svg_content;
+		naxgc::validate_manifest_package(*manifest, valid_dir, svg_info, svg_content, diags);
+		for (const auto &d : diags) {
+			INFO(d.format());
+			CHECK(d.severity != naxgc::DiagnosticSeverity::Error);
+		}
+	}
+
+	SUBCASE("invalid_references_and_nested_call_cycle")
+	{
+		const std::string bad_json = R"({
+			"schema": 1,
+			"meta": { "id": "test.bad", "name": "Bad" },
+			"canvas": { "width": 1920, "height": 1080 },
+			"svg": "layout.svg",
+			"vars": { "flag": false },
+			"layers": {
+				"bg": { "type": "svg", "id": "barra" }
+			},
+			"panel": {
+				"sections": [{
+					"title": "Controls",
+					"controls": [
+						{ "key": "live", "type": "toggle", "onAction": "missing_act" }
+					]
+				}]
+			},
+			"actions": {
+				"a": [{ "if": { "eq": ["vars.missing_var", true] }, "then": [{ "call": "b" }] }],
+				"b": [{ "setVar": "flag", "value": "wrong_type" }, { "commit": "no_ctrl", "after": "no_clip" }, { "call": "a" }]
+			}
+		})";
+
+		std::vector<naxgc::Diagnostic> diags;
+		auto manifest = naxgc::parse_manifest_json(bad_json, diags);
+		REQUIRE(manifest.has_value());
+		std::optional<naxgc::SvgInspectionResult> svg_info;
+		std::string svg_content;
+		naxgc::validate_manifest_package(*manifest, valid_dir, svg_info, svg_content, diags);
+
+		auto has_code = [&](std::string_view code) {
+			for (const auto &d : diags) {
+				if (d.code == code && d.severity == naxgc::DiagnosticSeverity::Error) {
+					return true;
+				}
+			}
+			return false;
+		};
+		CHECK(has_code("NXG-E032"));
+		CHECK(has_code("NXG-E033"));
+		CHECK(has_code("NXG-E040"));
+		CHECK(has_code("NXG-E041"));
+	}
 }

@@ -59,6 +59,11 @@ std::filesystem::path repo_template_dir()
 	return std::filesystem::path(NAXGC_SOURCE_DIR) / "template";
 }
 
+std::filesystem::path repo_template_news_dir()
+{
+	return std::filesystem::path(NAXGC_SOURCE_DIR) / "template_news";
+}
+
 } // namespace
 
 void *operator new(std::size_t size)
@@ -167,4 +172,32 @@ TEST_CASE("benchmark_template_choreography_10k_ticks")
 
 	MESSAGE("10000 ticks choreography total: ", total_ms, " ms (avg ", avg_ms, " ms/tick)");
 	CHECK(avg_ms < 2.0);
+}
+
+TEST_CASE("zero_allocations_template_news_steady_state_with_clock")
+{
+	naxgc::Engine engine;
+	std::time_t mock_time = 1700000040;
+	engine.set_clock_provider([&mock_time]() { return mock_time; });
+	REQUIRE(engine.load_template(repo_template_news_dir()).is_ok());
+	engine.wait_for_pending_loads();
+
+	// Warmup ticks including clock initialization
+	for (int i = 0; i < 5; ++i) {
+		engine.tick(1.0f / 60.0f);
+	}
+
+	std::size_t allocs = 0;
+	{
+		ScopedAllocCounter counter;
+		for (int i = 0; i < 1000; ++i) {
+			if (i % 60 == 0 && i > 0) {
+				// Advance seconds within the same minute
+				mock_time += 1;
+			}
+			engine.tick(1.0f / 60.0f);
+		}
+		allocs = counter.count();
+	}
+	CHECK(allocs == 0);
 }

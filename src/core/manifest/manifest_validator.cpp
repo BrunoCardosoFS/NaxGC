@@ -25,6 +25,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "core/manifest/json_location.hpp"
 #include "core/manifest/manifest_parser.hpp"
 #include "core/util/property_path.hpp"
 #include "core/util/safe_path.hpp"
@@ -222,6 +223,19 @@ void validate_triggers_graph(const Manifest &manifest, std::vector<Diagnostic> &
 	}
 }
 
+void collect_action_calls(const std::vector<ActionStepDef> &steps,
+			  std::vector<std::pair<std::string_view, std::string_view>> &out_calls)
+{
+	for (const auto &step : steps) {
+		if (step.type == ActionStepType::Call && !step.target.empty()) {
+			out_calls.emplace_back(step.target, step.json_path);
+		} else if (step.type == ActionStepType::If) {
+			collect_action_calls(step.then_steps, out_calls);
+			collect_action_calls(step.else_steps, out_calls);
+		}
+	}
+}
+
 void validate_actions_graph(const Manifest &manifest, std::vector<Diagnostic> &diags)
 {
 	std::unordered_map<std::string, int> state;
@@ -233,24 +247,25 @@ void validate_actions_graph(const Manifest &manifest, std::vector<Diagnostic> &d
 
 		auto a_it = manifest.actions.find(act_name);
 		if (a_it != manifest.actions.end()) {
-			for (const auto &step : a_it->second) {
-				if (step.type != ActionStepType::Call || step.target.empty()) {
+			std::vector<std::pair<std::string_view, std::string_view>> calls;
+			collect_action_calls(a_it->second.steps, calls);
+			for (const auto &[target_sv, step_path_sv] : calls) {
+				const std::string target(target_sv);
+				if (manifest.actions.find(target) == manifest.actions.end()) {
 					continue;
 				}
-				if (manifest.actions.find(step.target) == manifest.actions.end()) {
-					continue;
-				}
-				const int target_state = state[step.target];
+				const int target_state = state[target];
 				if (target_state == 1) {
 					std::string cycle_str;
-					auto start_it = std::find(stack.begin(), stack.end(), step.target);
+					auto start_it = std::find(stack.begin(), stack.end(), target);
 					for (auto it = start_it; it != stack.end(); ++it) {
 						cycle_str += *it + " -> ";
 					}
-					cycle_str += step.target;
-					add_error(diags, "NXG-E041", step.json_path, "action call cycle: " + cycle_str);
+					cycle_str += target;
+					add_error(diags, "NXG-E041", std::string(step_path_sv),
+						  "action call cycle: " + cycle_str);
 				} else if (target_state == 0) {
-					self(self, step.target);
+					self(self, target);
 				}
 			}
 		}
@@ -262,6 +277,187 @@ void validate_actions_graph(const Manifest &manifest, std::vector<Diagnostic> &d
 	for (const std::string &act_name : manifest.action_declaration_order) {
 		if (state[act_name] == 0) {
 			dfs(dfs, act_name);
+		}
+	}
+}
+
+void validate_ref_path(std::string_view ref_path, std::string_view diag_path, const Manifest &manifest,
+		       const std::unordered_map<std::string, const ControlDef *> &controls_by_key,
+		       std::unordered_set<std::string> &directly_used_layers, std::vector<Diagnostic> &diags)
+{
+	std::string_view var_name;
+	if (split_var_path(ref_path, var_name)) {
+		if (manifest.vars.find(std::string(var_name)) == manifest.vars.end()) {
+			add_error(diags, "NXG-E040", std::string(diag_path),
+				  "condition references non-existent variable '" + std::string(var_name) + "'");
+		}
+		return;
+	}
+
+	std::string_view ctrl_key;
+	if (split_control_path(ref_path, ctrl_key)) {
+		if (controls_by_key.find(std::string(ctrl_key)) == controls_by_key.end()) {
+			add_error(diags, "NXG-E040", std::string(diag_path),
+				  "condition references non-existent control '" + std::string(ctrl_key) + "'");
+		}
+		return;
+	}
+
+	std::string_view layer_name;
+	std::string_view prop_name;
+	if (split_layer_prop_path(ref_path, layer_name, prop_name)) {
+		const std::string lname(layer_name);
+		auto l_it = manifest.layers.find(lname);
+		if (l_it == manifest.layers.end()) {
+			add_error(diags, "NXG-E022", std::string(diag_path),
+				  "condition references non-existent layer '" + lname + "'");
+			return;
+		}
+		directly_used_layers.insert(lname);
+		if (!get_layer_property_kind(l_it->second.type, prop_name).has_value()) {
+			add_error(diags, "NXG-E023", std::string(diag_path),
+				  "property '" + std::string(prop_name) + "' is incompatible with layer '" + lname +
+					  "'");
+		}
+		return;
+	}
+
+	add_error(diags, "NXG-E030", std::string(diag_path),
+		  "invalid reference path '" + std::string(ref_path) +
+			  "' (expected 'vars.<name>', 'controls.<key>', or 'layers.<layer>.<prop>')");
+}
+
+void validate_condition(const ConditionDef &cond, const Manifest &manifest,
+			const std::unordered_map<std::string, const ControlDef *> &controls_by_key,
+			std::unordered_set<std::string> &directly_used_layers, std::vector<Diagnostic> &diags,
+			std::size_t depth)
+{
+	if (depth > kMaxConditionDepth) {
+		add_error(diags, "NXG-E060", cond.json_path,
+			  "condition nesting depth exceeds maximum (" + std::to_string(kMaxConditionDepth) + ")");
+		return;
+	}
+
+	switch (cond.op) {
+	case ConditionOp::Eq:
+	case ConditionOp::Ne:
+	case ConditionOp::Gt:
+	case ConditionOp::Gte:
+	case ConditionOp::Lt:
+	case ConditionOp::Lte:
+		if (cond.lhs.has_value() && cond.lhs->is_ref) {
+			validate_ref_path(cond.lhs->ref_path, cond.json_path, manifest, controls_by_key,
+					  directly_used_layers, diags);
+		}
+		if (cond.rhs.has_value() && cond.rhs->is_ref) {
+			validate_ref_path(cond.rhs->ref_path, cond.json_path, manifest, controls_by_key,
+					  directly_used_layers, diags);
+		}
+		break;
+	case ConditionOp::Empty:
+	case ConditionOp::NotEmpty:
+		validate_ref_path(cond.target_ref_or_clip, cond.json_path, manifest, controls_by_key,
+				  directly_used_layers, diags);
+		break;
+	case ConditionOp::ClipActive:
+		if (!cond.target_ref_or_clip.empty() &&
+		    manifest.animations.find(cond.target_ref_or_clip) == manifest.animations.end()) {
+			add_error(diags, "NXG-E040", cond.json_path,
+				  "clipActive references non-existent clip '" + cond.target_ref_or_clip + "'");
+		}
+		break;
+	case ConditionOp::And:
+	case ConditionOp::Or:
+	case ConditionOp::Not:
+		for (const auto &child : cond.children) {
+			if (child) {
+				validate_condition(*child, manifest, controls_by_key, directly_used_layers, diags,
+						   depth + 1);
+			}
+		}
+		break;
+	}
+}
+
+void validate_action_steps(const std::vector<ActionStepDef> &steps, const Manifest &manifest,
+			   const std::unordered_map<std::string, const ControlDef *> &controls_by_key,
+			   std::unordered_set<std::string> &directly_used_layers, std::vector<Diagnostic> &diags,
+			   std::size_t if_depth)
+{
+	if (if_depth > kMaxActionIfDepth) {
+		return;
+	}
+
+	for (const auto &step : steps) {
+		if (step.after_clip.has_value()) {
+			if (manifest.animations.find(*step.after_clip) == manifest.animations.end()) {
+				add_error(diags, "NXG-E040", step.json_path + ".after",
+					  "action step 'after' references non-existent clip '" + *step.after_clip +
+						  "'");
+			}
+		}
+
+		switch (step.type) {
+		case ActionStepType::Play:
+		case ActionStepType::Stop:
+			if (!step.target.empty() &&
+			    manifest.animations.find(step.target) == manifest.animations.end()) {
+				add_error(diags, "NXG-E040", step.json_path,
+					  "action step references non-existent clip '" + step.target + "'");
+			}
+			break;
+		case ActionStepType::Set:
+			if (!step.target.empty() && manifest.states.find(step.target) == manifest.states.end()) {
+				add_error(diags, "NXG-E040", step.json_path,
+					  "action step references non-existent state '" + step.target + "'");
+			}
+			break;
+		case ActionStepType::Call:
+			if (!step.target.empty() && manifest.actions.find(step.target) == manifest.actions.end()) {
+				add_error(diags, "NXG-E040", step.json_path,
+					  "action step references non-existent action '" + step.target + "'");
+			}
+			break;
+		case ActionStepType::SetVar:
+			if (!step.target.empty()) {
+				auto v_it = manifest.vars.find(step.target);
+				if (v_it == manifest.vars.end()) {
+					add_error(diags, "NXG-E040", step.json_path,
+						  "setVar references non-existent variable '" + step.target + "'");
+				} else if (step.value.has_value() && get_property_value_kind(*step.value) !=
+									     get_property_value_kind(v_it->second)) {
+					add_error(diags, "NXG-E033", step.json_path + ".value",
+						  "setVar value type is incompatible with variable '" + step.target +
+							  "'");
+				}
+			}
+			break;
+		case ActionStepType::Commit:
+			if (!step.commit_all) {
+				for (const std::string &key : step.commit_keys) {
+					auto c_it = controls_by_key.find(key);
+					if (c_it == controls_by_key.end()) {
+						add_error(diags, "NXG-E040", step.json_path + ".commit",
+							  "commit references non-existent control '" + key + "'");
+					} else if (c_it->second->binds.empty()) {
+						add_error(diags, "NXG-E030", step.json_path + ".commit",
+							  "commit target control '" + key + "' has no 'bind'");
+					}
+				}
+			}
+			break;
+		case ActionStepType::CancelGroup:
+			break;
+		case ActionStepType::If:
+			if (step.condition) {
+				validate_condition(*step.condition, manifest, controls_by_key, directly_used_layers,
+						   diags, 1);
+			}
+			validate_action_steps(step.then_steps, manifest, controls_by_key, directly_used_layers, diags,
+					      if_depth + 1);
+			validate_action_steps(step.else_steps, manifest, controls_by_key, directly_used_layers, diags,
+					      if_depth + 1);
+			break;
 		}
 	}
 }
@@ -427,6 +623,7 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 	for (const auto &[lname, ldef] : manifest.layers) {
 		if (ldef.mask.has_value()) {
 			directly_used_layers.insert(*ldef.mask);
+			directly_used_layers.insert(lname);
 		}
 	}
 
@@ -545,6 +742,22 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 	for (const std::string &state_name : manifest.state_declaration_order) {
 		StateDef &state_def = manifest.states.at(state_name);
 		for (auto &entry : state_def.entries) {
+			std::string_view var_name;
+			if (split_var_path(entry.path, var_name)) {
+				auto v_it = manifest.vars.find(std::string(var_name));
+				if (v_it == manifest.vars.end()) {
+					add_error(diagnostics, "NXG-E040", entry.json_path,
+						  "state references non-existent variable '" + std::string(var_name) +
+							  "'");
+				} else if (get_property_value_kind(entry.value) !=
+					   get_property_value_kind(v_it->second)) {
+					add_error(diagnostics, "NXG-E033", entry.json_path,
+						  "state value for '" + entry.path +
+							  "' is incompatible with variable type");
+				}
+				continue;
+			}
+
 			std::string_view layer_name;
 			std::string_view prop_name;
 			if (!split_layer_prop_path(entry.path, layer_name, prop_name)) {
@@ -577,6 +790,7 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 
 	// 8. Validate panel & controls (NXG-E030..E033, NXG-W003)
 	std::unordered_set<std::string> seen_control_keys;
+	std::unordered_map<std::string, const ControlDef *> controls_by_key;
 	if (manifest.panel.has_value()) {
 		for (auto &sec : manifest.panel->sections) {
 			for (auto &ctrl : sec.controls) {
@@ -584,15 +798,25 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 					if (!seen_control_keys.insert(ctrl.key).second) {
 						add_error(diagnostics, "NXG-E031", ctrl.json_path + ".key",
 							  "duplicate control key '" + ctrl.key + "'");
+					} else {
+						controls_by_key.emplace(ctrl.key, &ctrl);
 					}
 				}
 
-				const bool requires_bind =
-					(ctrl.type == ControlType::Text || ctrl.type == ControlType::Number ||
-					 ctrl.type == ControlType::Toggle || ctrl.type == ControlType::Color);
+				const bool toggle_has_actions =
+					(ctrl.type == ControlType::Toggle &&
+					 (ctrl.on_action.has_value() || ctrl.off_action.has_value()));
+				const bool requires_bind = (ctrl.type == ControlType::Text ||
+							    ctrl.type == ControlType::Number ||
+							    (ctrl.type == ControlType::Toggle && !toggle_has_actions) ||
+							    ctrl.type == ControlType::Color);
 				if (requires_bind && ctrl.binds.empty()) {
 					add_error(diagnostics, "NXG-E030", ctrl.json_path + ".bind",
 						  "control requires 'bind'");
+				}
+				if (ctrl.buffered && ctrl.binds.empty()) {
+					add_error(diagnostics, "NXG-E030", ctrl.json_path + ".buffered",
+						  "buffered control requires 'bind'");
 				}
 
 				std::optional<PropertyValueKind> bound_kind;
@@ -640,12 +864,23 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 
 					if (l_it->second.type == LayerType::Text && prop_name == "text") {
 						bound_text_layers.push_back(lname);
+						if (l_it->second.clock_format.has_value()) {
+							add_warning(diagnostics, "NXG-W004", ctrl.json_path + ".bind",
+								    "control binds text of clock layer '" + lname +
+									    "' (clock updates automatically)");
+						}
 					}
 				}
 
-				// Validate default value for bound controls
-				if (ctrl.type != ControlType::Dropdown && ctrl.default_value.has_value() &&
-				    bound_kind.has_value()) {
+				// Validate default value for bound or action-backed toggle controls
+				if (ctrl.type == ControlType::Toggle && ctrl.binds.empty() &&
+				    ctrl.default_value.has_value()) {
+					if (!std::holds_alternative<bool>(*ctrl.default_value)) {
+						add_error(diagnostics, "NXG-E033", ctrl.json_path + ".default",
+							  "toggle control 'default' must be a boolean");
+					}
+				} else if (ctrl.type != ControlType::Dropdown && ctrl.default_value.has_value() &&
+					   bound_kind.has_value()) {
 					if (!coerce_property_value(*ctrl.default_value, *bound_kind)) {
 						add_error(
 							diagnostics, "NXG-E033", ctrl.json_path + ".default",
@@ -708,6 +943,19 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 						add_error(diagnostics, "NXG-E033", ctrl.json_path + ".default",
 							  "dropdown 'default' does not match any option");
 					}
+				} else if (ctrl.type == ControlType::Toggle) {
+					if (ctrl.on_action.has_value() &&
+					    manifest.actions.find(*ctrl.on_action) == manifest.actions.end()) {
+						add_error(diagnostics, "NXG-E032", ctrl.json_path + ".onAction",
+							  "toggle 'onAction' references non-existent action '" +
+								  *ctrl.on_action + "'");
+					}
+					if (ctrl.off_action.has_value() &&
+					    manifest.actions.find(*ctrl.off_action) == manifest.actions.end()) {
+						add_error(diagnostics, "NXG-E032", ctrl.json_path + ".offAction",
+							  "toggle 'offAction' references non-existent action '" +
+								  *ctrl.off_action + "'");
+					}
 				} else if (ctrl.type == ControlType::Button) {
 					if (!ctrl.action.empty() &&
 					    manifest.actions.find(ctrl.action) == manifest.actions.end()) {
@@ -728,6 +976,9 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 					if (out_svg_info.has_value()) {
 						for (const std::string &tl_name : bound_text_layers) {
 							const LayerDef &tl = manifest.layers.at(tl_name);
+							if (tl.overflow == TextOverflow::ScaleX) {
+								continue;
+							}
 							auto elem_it = out_svg_info->elements_by_id.find(tl.id);
 							if (elem_it == out_svg_info->elements_by_id.end() ||
 							    !elem_it->second.width.has_value()) {
@@ -777,33 +1028,8 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 
 	// 9. Validate actions (NXG-E040, NXG-E041)
 	for (const std::string &act_name : manifest.action_declaration_order) {
-		const auto &steps = manifest.actions.at(act_name);
-		for (const auto &step : steps) {
-			if (step.target.empty()) {
-				continue;
-			}
-			switch (step.type) {
-			case ActionStepType::Play:
-			case ActionStepType::Stop:
-				if (manifest.animations.find(step.target) == manifest.animations.end()) {
-					add_error(diagnostics, "NXG-E040", step.json_path,
-						  "action step references non-existent clip '" + step.target + "'");
-				}
-				break;
-			case ActionStepType::Set:
-				if (manifest.states.find(step.target) == manifest.states.end()) {
-					add_error(diagnostics, "NXG-E040", step.json_path,
-						  "action step references non-existent state '" + step.target + "'");
-				}
-				break;
-			case ActionStepType::Call:
-				if (manifest.actions.find(step.target) == manifest.actions.end()) {
-					add_error(diagnostics, "NXG-E040", step.json_path,
-						  "action step references non-existent action '" + step.target + "'");
-				}
-				break;
-			}
-		}
+		const auto &steps = manifest.actions.at(act_name).steps;
+		validate_action_steps(steps, manifest, controls_by_key, directly_used_layers, diagnostics, 0);
 	}
 
 	validate_actions_graph(manifest, diagnostics);
@@ -812,7 +1038,8 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 	for (const std::string &layer_name : manifest.layer_declaration_order) {
 		const LayerDef &layer = manifest.layers.at(layer_name);
 
-		if (layer.type == LayerType::Text && !layer.text.empty() && out_svg_info.has_value()) {
+		if (layer.type == LayerType::Text && !layer.text.empty() && layer.overflow != TextOverflow::ScaleX &&
+		    out_svg_info.has_value()) {
 			auto elem_it = out_svg_info->elements_by_id.find(layer.id);
 			if (elem_it != out_svg_info->elements_by_id.end() && elem_it->second.width.has_value()) {
 				const double frame_w = *elem_it->second.width;
@@ -828,7 +1055,7 @@ void validate_manifest_package(Manifest &manifest, const std::filesystem::path &
 			}
 		}
 
-		bool used = directly_used_layers.count(layer_name) > 0;
+		bool used = directly_used_layers.count(layer_name) > 0 || layer.clock_format.has_value();
 		if (!used && out_svg_info.has_value() && !layer.id.empty()) {
 			auto elem_it = out_svg_info->elements_by_id.find(layer.id);
 			if (elem_it != out_svg_info->elements_by_id.end()) {
@@ -878,6 +1105,8 @@ TemplateLoadResult load_template_package(const std::filesystem::path &package_ro
 	std::optional<SvgInspectionResult> svg_info;
 	std::string svg_content;
 	validate_manifest_package(*parsed_manifest, package_root, svg_info, svg_content, result.diagnostics);
+
+	attach_diagnostic_locations(result.diagnostics, JsonLocationIndex::build(manifest_file.value()));
 
 	bool has_errors = false;
 	for (const auto &d : result.diagnostics) {

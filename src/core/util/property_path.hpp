@@ -122,4 +122,32 @@ inline bool split_layer_prop_path(std::string_view path, std::string_view &out_l
 	return out_prop.find('.') == std::string_view::npos;
 }
 
+inline bool split_var_path(std::string_view path, std::string_view &out_var) noexcept
+{
+	constexpr std::string_view kPrefix = "vars.";
+	if (path.rfind(kPrefix, 0) != 0) {
+		return false;
+	}
+	const std::string_view rest = path.substr(kPrefix.size());
+	if (rest.empty() || rest.find('.') != std::string_view::npos) {
+		return false;
+	}
+	out_var = rest;
+	return true;
+}
+
+inline bool split_control_path(std::string_view path, std::string_view &out_key) noexcept
+{
+	constexpr std::string_view kPrefix = "controls.";
+	if (path.rfind(kPrefix, 0) != 0) {
+		return false;
+	}
+	const std::string_view rest = path.substr(kPrefix.size());
+	if (rest.empty() || rest.find('.') != std::string_view::npos) {
+		return false;
+	}
+	out_key = rest;
+	return true;
+}
+
 } // namespace naxgc

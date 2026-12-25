@@ -19,21 +19,198 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "core/anim/animator.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "core/anim/interpolator.hpp"
+#include "core/util/color.hpp"
+#include "core/util/property_path.hpp"
 
 namespace naxgc {
+
+namespace {
+
+enum class RefValKind {
+	Missing,
+	Bool,
+	Number,
+	String,
+	Color,
+};
+
+struct ZeroAllocValueView {
+	RefValKind kind{RefValKind::Missing};
+	bool bool_val{false};
+	double num_val{0.0};
+	std::string_view str_val{};
+	Color color_val{};
+};
+
+ZeroAllocValueView view_from_property_value(const PropertyValue &pv) noexcept
+{
+	ZeroAllocValueView out;
+	if (const auto *b = std::get_if<bool>(&pv)) {
+		out.kind = RefValKind::Bool;
+		out.bool_val = *b;
+	} else if (const auto *d = std::get_if<double>(&pv)) {
+		out.kind = RefValKind::Number;
+		out.num_val = *d;
+	} else if (const auto *s = std::get_if<std::string>(&pv)) {
+		out.kind = RefValKind::String;
+		out.str_val = *s;
+	} else if (const auto *c = std::get_if<Color>(&pv)) {
+		out.kind = RefValKind::Color;
+		out.color_val = *c;
+	}
+	return out;
+}
+
+ZeroAllocValueView resolve_ref_view(const Scene &scene, std::string_view ref_path) noexcept
+{
+	std::string_view var_name;
+	if (split_var_path(ref_path, var_name)) {
+		if (const PropertyValue *pv = scene.get_var(var_name)) {
+			return view_from_property_value(*pv);
+		}
+		return {};
+	}
+
+	std::string_view ctrl_key;
+	if (split_control_path(ref_path, ctrl_key)) {
+		if (const PropertyValue *pv = scene.find_control_value(ctrl_key)) {
+			return view_from_property_value(*pv);
+		}
+		return {};
+	}
+
+	std::string_view layer_name;
+	std::string_view prop_name;
+	if (split_layer_prop_path(ref_path, layer_name, prop_name)) {
+		const SceneLayer *layer = scene.find_layer(layer_name);
+		if (!layer) {
+			return {};
+		}
+		const PropertyId pid = parse_property_id(prop_name);
+		switch (pid) {
+		case PropertyId::X:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.x.effective(), {}, {}};
+		case PropertyId::Y:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.y.effective(), {}, {}};
+		case PropertyId::Scale:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.scale.effective(), {}, {}};
+		case PropertyId::ScaleX:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.scale_x.effective(), {}, {}};
+		case PropertyId::ScaleY:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.scale_y.effective(), {}, {}};
+		case PropertyId::Rotation:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.rotation.effective(), {}, {}};
+		case PropertyId::Opacity:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.opacity.effective(), {}, {}};
+		case PropertyId::Visible:
+			return ZeroAllocValueView{RefValKind::Bool, layer->props.visible.effective(), 0.0, {}, {}};
+		case PropertyId::Fill: {
+			const auto &opt = layer->props.fill.effective();
+			if (!opt.has_value()) {
+				return {};
+			}
+			return ZeroAllocValueView{RefValKind::Color, false, 0.0, {}, *opt};
+		}
+		case PropertyId::Stroke: {
+			const auto &opt = layer->props.stroke.effective();
+			if (!opt.has_value()) {
+				return {};
+			}
+			return ZeroAllocValueView{RefValKind::Color, false, 0.0, {}, *opt};
+		}
+		case PropertyId::StrokeWidth: {
+			const auto &opt = layer->props.stroke_width.effective();
+			return ZeroAllocValueView{RefValKind::Number, false, opt.value_or(0.0), {}, {}};
+		}
+		case PropertyId::Text:
+			return ZeroAllocValueView{RefValKind::String, false, 0.0, layer->props.text.effective(), {}};
+		case PropertyId::Color:
+			return ZeroAllocValueView{RefValKind::Color, false, 0.0, {}, layer->props.color.effective()};
+		case PropertyId::Size:
+			return ZeroAllocValueView{RefValKind::Number, false, layer->props.size.effective(), {}, {}};
+		case PropertyId::Src:
+			return ZeroAllocValueView{RefValKind::String, false, 0.0, layer->props.src.effective(), {}};
+		case PropertyId::Invalid:
+			return {};
+		}
+	}
+
+	return {};
+}
+
+ZeroAllocValueView resolve_operand_view(const Scene &scene, const ConditionOperand &op) noexcept
+{
+	return op.is_ref ? resolve_ref_view(scene, op.ref_path) : view_from_property_value(op.literal);
+}
+
+bool is_whitespace_only(std::string_view sv) noexcept
+{
+	for (char c : sv) {
+		if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool values_equal(const ZeroAllocValueView &a, const ZeroAllocValueView &b) noexcept
+{
+	if (a.kind != b.kind) {
+		return false;
+	}
+	switch (a.kind) {
+	case RefValKind::Missing:
+		return true;
+	case RefValKind::Bool:
+		return a.bool_val == b.bool_val;
+	case RefValKind::Number:
+		return std::abs(a.num_val - b.num_val) <= 1e-9;
+	case RefValKind::String:
+		return a.str_val == b.str_val;
+	case RefValKind::Color:
+		return a.color_val == b.color_val;
+	}
+	return false;
+}
+
+bool compare_values(const ZeroAllocValueView &a, const ZeroAllocValueView &b, ConditionOp op) noexcept
+{
+	switch (op) {
+	case ConditionOp::Eq:
+		return values_equal(a, b);
+	case ConditionOp::Ne:
+		return !values_equal(a, b);
+	case ConditionOp::Gt:
+		return a.kind == RefValKind::Number && b.kind == RefValKind::Number && a.num_val > b.num_val;
+	case ConditionOp::Gte:
+		return a.kind == RefValKind::Number && b.kind == RefValKind::Number && a.num_val >= b.num_val;
+	case ConditionOp::Lt:
+		return a.kind == RefValKind::Number && b.kind == RefValKind::Number && a.num_val < b.num_val;
+	case ConditionOp::Lte:
+		return a.kind == RefValKind::Number && b.kind == RefValKind::Number && a.num_val <= b.num_val;
+	default:
+		return false;
+	}
+}
+
+} // namespace
 
 Animator::Animator()
 {
 	active_instances_.reserve(32);
+	queued_actions_.reserve(16);
 	prev_animated_handles_.reserve(64);
 	curr_animated_handles_.reserve(64);
 	ready_steps_scratch_.reserve(16);
+	finished_ready_scratch_.reserve(16);
 	spawns_scratch_.reserve(16);
 	next_spawns_scratch_.reserve(16);
 	evaluated_props_scratch_.reserve(64);
 	finished_ids_scratch_.reserve(16);
+	finished_entries_scratch_.reserve(16);
 	stop_ids_scratch_.reserve(16);
 }
 
@@ -63,6 +240,7 @@ void Animator::set_target(const Manifest *manifest, Scene *scene, bool apply_ini
 void Animator::reset()
 {
 	action_scheduler_.clear();
+	queued_actions_.clear();
 
 	if (scene_) {
 		for (const uint32_t handle : prev_animated_handles_) {
@@ -94,6 +272,16 @@ std::optional<std::string_view> Animator::find_clip_name_by_id(uint64_t instance
 	return std::nullopt;
 }
 
+uint64_t Animator::find_latest_active_instance_id(std::string_view clip_name) const noexcept
+{
+	for (auto it = active_instances_.rbegin(); it != active_instances_.rend(); ++it) {
+		if (!(*it)->is_stopped() && (*it)->clip_name() == clip_name) {
+			return (*it)->id();
+		}
+	}
+	return 0;
+}
+
 const ClipDef *Animator::find_clip_def(std::string_view clip_name) const noexcept
 {
 	auto it = clip_lookup_.find(clip_name);
@@ -101,7 +289,7 @@ const ClipDef *Animator::find_clip_def(std::string_view clip_name) const noexcep
 }
 
 Result<void> Animator::play(std::string_view clip_name, double start_offset, double speed, TriggerMode mode,
-			    std::optional<uint64_t> parent_id)
+			    std::optional<uint64_t> parent_id, std::string_view queue_name)
 {
 	if (!manifest_ || !scene_) {
 		return Result<void>::err(Error{"NXG-R004", "no active template loaded"});
@@ -131,7 +319,8 @@ Result<void> Animator::play(std::string_view clip_name, double start_offset, dou
 	}
 
 	const uint64_t inst_id = ++next_instance_id_;
-	auto inst = std::make_unique<ClipInstance>(inst_id, *clip_def, *scene_, start_offset, speed, mode, parent_id);
+	auto inst = std::make_unique<ClipInstance>(inst_id, *clip_def, *scene_, start_offset, speed, mode, parent_id,
+						   queue_name);
 
 	std::optional<std::string_view> parent_name;
 	if (parent_id.has_value()) {
@@ -202,6 +391,147 @@ Result<void> Animator::stop(std::string_view clip_name)
 	return Result<void>::ok();
 }
 
+bool Animator::evaluate_condition(const ConditionDef &cond) const noexcept
+{
+	if (!scene_) {
+		return false;
+	}
+	switch (cond.op) {
+	case ConditionOp::Eq:
+	case ConditionOp::Ne:
+	case ConditionOp::Gt:
+	case ConditionOp::Gte:
+	case ConditionOp::Lt:
+	case ConditionOp::Lte:
+		if (!cond.lhs.has_value() || !cond.rhs.has_value()) {
+			return false;
+		}
+		return compare_values(resolve_operand_view(*scene_, *cond.lhs),
+				      resolve_operand_view(*scene_, *cond.rhs), cond.op);
+	case ConditionOp::Empty: {
+		const ZeroAllocValueView v = resolve_ref_view(*scene_, cond.target_ref_or_clip);
+		if (v.kind == RefValKind::Missing) {
+			return true;
+		}
+		return v.kind == RefValKind::String && is_whitespace_only(v.str_val);
+	}
+	case ConditionOp::NotEmpty: {
+		const ZeroAllocValueView v = resolve_ref_view(*scene_, cond.target_ref_or_clip);
+		return v.kind == RefValKind::String && !is_whitespace_only(v.str_val);
+	}
+	case ConditionOp::ClipActive:
+		return is_clip_active(cond.target_ref_or_clip);
+	case ConditionOp::And:
+		for (const auto &child : cond.children) {
+			if (!child || !evaluate_condition(*child)) {
+				return false;
+			}
+		}
+		return !cond.children.empty();
+	case ConditionOp::Or:
+		for (const auto &child : cond.children) {
+			if (child && evaluate_condition(*child)) {
+				return true;
+			}
+		}
+		return false;
+	case ConditionOp::Not:
+		return !cond.children.empty() && cond.children.front() && !evaluate_condition(*cond.children.front());
+	}
+	return false;
+}
+
+bool Animator::is_queue_busy(std::string_view queue) const noexcept
+{
+	if (queue.empty()) {
+		return false;
+	}
+	if (action_scheduler_.has_pending_for_queue(queue)) {
+		return true;
+	}
+	for (const auto &inst : active_instances_) {
+		if (!inst->is_stopped() && !inst->clip_def().loop && inst->queue_name() == queue) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void Animator::interrupt_queue(std::string_view queue)
+{
+	if (queue.empty()) {
+		return;
+	}
+	queued_actions_.erase(std::remove_if(queued_actions_.begin(), queued_actions_.end(),
+					     [queue](const QueuedAction &qa) { return qa.queue == queue; }),
+			      queued_actions_.end());
+
+	action_scheduler_.cancel_queue(queue);
+
+	stop_ids_scratch_.clear();
+	for (const auto &inst : active_instances_) {
+		if (!inst->is_stopped() && !inst->clip_def().loop && inst->queue_name() == queue) {
+			stop_ids_scratch_.push_back(inst->id());
+		}
+	}
+	for (uint64_t sid : stop_ids_scratch_) {
+		stop_instance_recursive(sid);
+	}
+}
+
+void Animator::enqueue_action(std::string_view queue, const ActionDef *action)
+{
+	for (auto &qa : queued_actions_) {
+		if (qa.queue == queue) {
+			qa.action = action;
+			return;
+		}
+	}
+	queued_actions_.push_back(QueuedAction{queue, action});
+}
+
+void Animator::drain_ready_queued_actions()
+{
+	std::size_t safety = 0;
+	while (!queued_actions_.empty() && safety < 16) {
+		++safety;
+		bool launched = false;
+		for (std::size_t i = 0; i < queued_actions_.size(); ++i) {
+			if (!is_queue_busy(queued_actions_[i].queue)) {
+				const QueuedAction qa = queued_actions_[i];
+				queued_actions_.erase(queued_actions_.begin() + static_cast<std::ptrdiff_t>(i));
+				if (qa.action) {
+					execute_step_list(qa.action->steps, 0.0, qa.queue);
+				}
+				launched = true;
+				break;
+			}
+		}
+		if (!launched) {
+			break;
+		}
+	}
+}
+
+void Animator::execute_step_list(const std::vector<ActionStepDef> &steps, double residual_time,
+				 std::string_view active_queue)
+{
+	for (const auto &step : steps) {
+		if (step.after_clip.has_value()) {
+			const uint64_t wait_id = find_latest_active_instance_id(*step.after_clip);
+			if (wait_id != 0) {
+				action_scheduler_.schedule_after(&step, wait_id, active_queue);
+				continue;
+			}
+		}
+		if (step.delay > 0.0) {
+			action_scheduler_.schedule_delay(&step, active_queue);
+		} else {
+			execute_action_step(step, residual_time, active_queue);
+		}
+	}
+}
+
 Result<void> Animator::run_action(std::string_view action_name)
 {
 	if (!manifest_ || !scene_) {
@@ -213,22 +543,27 @@ Result<void> Animator::run_action(std::string_view action_name)
 		return Result<void>::err(Error{"NXG-R003", "action '" + std::string(action_name) + "' does not exist"});
 	}
 
-	for (const auto &step : *it->second) {
-		if (step.delay > 0.0) {
-			action_scheduler_.schedule(step);
-		} else {
-			execute_action_step(step, 0.0);
-		}
+	const ActionDef *act = it->second;
+	if (act->policy == ActionPolicy::Interrupt) {
+		interrupt_queue(act->queue);
+		execute_step_list(act->steps, 0.0, act->queue);
+		return Result<void>::ok();
 	}
 
+	if (is_queue_busy(act->queue)) {
+		enqueue_action(act->queue, act);
+		return Result<void>::ok();
+	}
+
+	execute_step_list(act->steps, 0.0, act->queue);
 	return Result<void>::ok();
 }
 
-void Animator::execute_action_step(const ActionStepDef &step, double residual_time)
+void Animator::execute_action_step(const ActionStepDef &step, double residual_time, std::string_view active_queue)
 {
 	switch (step.type) {
 	case ActionStepType::Play:
-		play(step.target, residual_time);
+		play(step.target, residual_time, 1.0, TriggerMode::Detached, std::nullopt, active_queue);
 		break;
 	case ActionStepType::Stop:
 		stop(step.target);
@@ -236,8 +571,31 @@ void Animator::execute_action_step(const ActionStepDef &step, double residual_ti
 	case ActionStepType::Set:
 		apply_state(step.target);
 		break;
-	case ActionStepType::Call:
-		run_action(step.target);
+	case ActionStepType::Call: {
+		const auto it = action_lookup_.find(step.target);
+		if (it != action_lookup_.end() && it->second) {
+			execute_step_list(it->second->steps, residual_time, active_queue);
+		}
+		break;
+	}
+	case ActionStepType::SetVar:
+		if (scene_ && step.value.has_value()) {
+			scene_->set_var(step.target, *step.value);
+		}
+		break;
+	case ActionStepType::Commit:
+		if (callbacks_.on_commit_controls) {
+			callbacks_.on_commit_controls(step);
+		}
+		break;
+	case ActionStepType::CancelGroup:
+		action_scheduler_.cancel_group(step.target);
+		break;
+	case ActionStepType::If:
+		if (step.condition) {
+			const bool cond_ok = evaluate_condition(*step.condition);
+			execute_step_list(cond_ok ? step.then_steps : step.else_steps, residual_time, active_queue);
+		}
 		break;
 	}
 }
@@ -307,8 +665,9 @@ void Animator::spawn_trigger_children(std::vector<TriggerSpawnRequest> &requests
 		}
 
 		const uint64_t inst_id = ++next_instance_id_;
-		auto child_inst = std::make_unique<ClipInstance>(
-			inst_id, *clip_def, *scene_, req.residual_time * req.speed, req.speed, req.mode, req.parent_id);
+		auto child_inst = std::make_unique<ClipInstance>(inst_id, *clip_def, *scene_,
+								 req.residual_time * req.speed, req.speed, req.mode,
+								 req.parent_id, req.queue_name);
 
 		std::optional<std::string_view> parent_name;
 		if (req.parent_id != 0) {
@@ -340,7 +699,8 @@ void Animator::tick(double seconds)
 		return;
 	}
 
-	if (active_instances_.empty() && !action_scheduler_.has_pending() && prev_animated_handles_.empty()) {
+	if (active_instances_.empty() && !action_scheduler_.has_pending() && prev_animated_handles_.empty() &&
+	    queued_actions_.empty()) {
 		return;
 	}
 
@@ -350,7 +710,9 @@ void Animator::tick(double seconds)
 	if (action_scheduler_.has_pending()) {
 		action_scheduler_.advance(dt, ready_steps_scratch_);
 		for (const auto &ready : ready_steps_scratch_) {
-			execute_action_step(ready.step, ready.residual_time);
+			if (ready.step) {
+				execute_action_step(*ready.step, ready.residual_time, ready.action_queue);
+			}
 		}
 	}
 
@@ -474,15 +836,17 @@ void Animator::tick(double seconds)
 		}
 	}
 
-	// Remove finished instances and detach from parents
+	// Remove finished instances, detach from parents, and trigger `after` steps
 	if (!finished_ids_scratch_.empty()) {
-		if (callbacks_.on_clip_finished) {
-			for (uint64_t fid : finished_ids_scratch_) {
-				for (const auto &inst : active_instances_) {
-					if (inst->id() == fid) {
+		finished_entries_scratch_.clear();
+		for (uint64_t fid : finished_ids_scratch_) {
+			for (const auto &inst : active_instances_) {
+				if (inst->id() == fid) {
+					finished_entries_scratch_.emplace_back(fid, inst->is_stopped());
+					if (callbacks_.on_clip_finished) {
 						callbacks_.on_clip_finished(inst->clip_name(), inst->is_stopped());
-						break;
 					}
+					break;
 				}
 			}
 		}
@@ -501,6 +865,20 @@ void Animator::tick(double seconds)
 								      finished_ids_scratch_.end();
 						       }),
 					active_instances_.end());
+
+		finished_ready_scratch_.clear();
+		for (const auto &[fid, stopped] : finished_entries_scratch_) {
+			action_scheduler_.on_clip_finished(fid, stopped, finished_ready_scratch_);
+		}
+		for (const auto &ready : finished_ready_scratch_) {
+			if (ready.step) {
+				execute_action_step(*ready.step, ready.residual_time, ready.action_queue);
+			}
+		}
+	}
+
+	if (!queued_actions_.empty()) {
+		drain_ready_queued_actions();
 	}
 
 	// 5. Evaluate world matrices and visibility transforms (only if dirty)
@@ -519,6 +897,21 @@ std::vector<std::string> Animator::active_clip_names() const
 		}
 	}
 	return names;
+}
+
+void Animator::collect_active_clips_debug(std::vector<ActiveClipDebugInfo> &out) const
+{
+	out.clear();
+	for (const auto &inst : active_instances_) {
+		if (!inst->is_stopped()) {
+			out.push_back(ActiveClipDebugInfo{
+				inst->clip_name(),
+				inst->local_time(),
+				inst->own_duration(),
+				inst->clip_def().loop,
+			});
+		}
+	}
 }
 
 bool Animator::is_clip_active(std::string_view clip_name) const

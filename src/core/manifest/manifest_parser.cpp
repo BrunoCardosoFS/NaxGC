@@ -19,12 +19,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "core/manifest/manifest_parser.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <string>
 #include <unordered_set>
 
 #include <nlohmann/json.hpp>
 
+#include "core/manifest/json_location.hpp"
 #include "core/util/safe_path.hpp"
 
 namespace naxgc {
@@ -32,6 +34,51 @@ namespace naxgc {
 namespace {
 
 using json = nlohmann::json;
+
+std::string clean_json_parse_error(std::string_view raw)
+{
+	if (raw.rfind("[json.exception.", 0) == 0) {
+		const std::size_t close = raw.find("] ");
+		if (close != std::string_view::npos) {
+			raw.remove_prefix(close + 2);
+		}
+	}
+	if (raw.rfind("parse error at line ", 0) == 0) {
+		const std::size_t colon = raw.find(": ");
+		if (colon != std::string_view::npos) {
+			raw.remove_prefix(colon + 2);
+		}
+	}
+	return std::string(raw);
+}
+
+class SyntaxErrorSax final : public json::json_sax_t {
+public:
+	bool has_error{false};
+	std::size_t error_position{0};
+	std::string error_detail;
+
+	bool null() override { return true; }
+	bool boolean(bool) override { return true; }
+	bool number_integer(number_integer_t) override { return true; }
+	bool number_unsigned(number_unsigned_t) override { return true; }
+	bool number_float(number_float_t, const string_t &) override { return true; }
+	bool string(string_t &) override { return true; }
+	bool binary(binary_t &) override { return true; }
+	bool start_object(std::size_t) override { return true; }
+	bool key(string_t &) override { return true; }
+	bool end_object() override { return true; }
+	bool start_array(std::size_t) override { return true; }
+	bool end_array() override { return true; }
+
+	bool parse_error(std::size_t position, const std::string &, const json::exception &ex) override
+	{
+		has_error = true;
+		error_position = position;
+		error_detail = clean_json_parse_error(ex.what());
+		return false;
+	}
+};
 
 void add_error(std::vector<Diagnostic> &diags, std::string code, std::string path, std::string msg)
 {
@@ -98,7 +145,7 @@ bool is_known_layer_specific_field(std::string_view key) noexcept
 	return key == "fill" || key == "stroke" || key == "strokeWidth" || key == "text" || key == "font" ||
 	       key == "weight" || key == "italic" || key == "size" || key == "minSize" || key == "color" ||
 	       key == "align" || key == "valign" || key == "overflow" || key == "maxLines" || key == "lineHeight" ||
-	       key == "letterSpacing" || key == "uppercase" || key == "src" || key == "fit";
+	       key == "letterSpacing" || key == "uppercase" || key == "clock" || key == "src" || key == "fit";
 }
 
 std::optional<PropertyValue> parse_raw_json_value(const json &val)
@@ -107,7 +154,11 @@ std::optional<PropertyValue> parse_raw_json_value(const json &val)
 		return PropertyValue{val.get<bool>()};
 	}
 	if (val.is_number()) {
-		return PropertyValue{val.get<double>()};
+		const double d = val.get<double>();
+		if (!std::isfinite(d)) {
+			return std::nullopt;
+		}
+		return PropertyValue{d};
 	}
 	if (val.is_string()) {
 		return PropertyValue{val.get<std::string>()};
@@ -365,8 +416,9 @@ void parse_single_layer(const std::string &name, const json &obj, Manifest &mani
 	if (layer.type == LayerType::Svg) {
 		type_fields = {"fill", "stroke", "strokeWidth"};
 	} else if (layer.type == LayerType::Text) {
-		type_fields = {"text",  "font",   "weight",   "italic",   "size",       "minSize",       "color",
-			       "align", "valign", "overflow", "maxLines", "lineHeight", "letterSpacing", "uppercase"};
+		type_fields = {"text",     "font",       "weight",        "italic",    "size",
+			       "minSize",  "color",      "align",         "valign",    "overflow",
+			       "maxLines", "lineHeight", "letterSpacing", "uppercase", "clock"};
 	} else if (layer.type == LayerType::Image) {
 		type_fields = {"src", "fit"};
 	}
@@ -626,9 +678,12 @@ void parse_single_layer(const std::string &name, const json &obj, Manifest &mani
 					layer.overflow = TextOverflow::Ellipsis;
 				} else if (ov == "wrap") {
 					layer.overflow = TextOverflow::Wrap;
+				} else if (ov == "scaleX") {
+					layer.overflow = TextOverflow::ScaleX;
 				} else {
-					add_error(diags, "NXG-E005", join_path(layer_path, "overflow"),
-						  "'overflow' must be 'shrink', 'clip', 'ellipsis', or 'wrap'");
+					add_error(
+						diags, "NXG-E005", join_path(layer_path, "overflow"),
+						"'overflow' must be 'shrink', 'clip', 'ellipsis', 'wrap', or 'scaleX'");
 				}
 			}
 		}
@@ -668,6 +723,26 @@ void parse_single_layer(const std::string &name, const json &obj, Manifest &mani
 				layer.uppercase = up_it->get<bool>();
 			}
 		}
+		auto clk_it = obj.find("clock");
+		if (clk_it != obj.end()) {
+			const std::string clk_path = join_path(layer_path, "clock");
+			if (!clk_it->is_object()) {
+				add_error(diags, "NXG-E005", clk_path, "'clock' must be an object");
+			} else {
+				check_unknown_fields(*clk_it, clk_path, {"format"}, diags);
+				auto fmt_it = clk_it->find("format");
+				if (fmt_it == clk_it->end() || !fmt_it->is_string() ||
+				    fmt_it->get<std::string>().empty()) {
+					add_error(diags, "NXG-E005", join_path(clk_path, "format"),
+						  "'clock.format' must be a non-empty string");
+				} else if (fmt_it->get<std::string>().size() > kMaxClockFormatLength) {
+					add_error(diags, "NXG-E005", join_path(clk_path, "format"),
+						  "'clock.format' exceeds maximum length (64)");
+				} else {
+					layer.clock_format = fmt_it->get<std::string>();
+				}
+			}
+		}
 	} else if (layer.type == LayerType::Image) {
 		auto src_it = obj.find("src");
 		if (src_it == obj.end() || !src_it->is_string() || src_it->get<std::string>().empty()) {
@@ -698,6 +773,35 @@ void parse_single_layer(const std::string &name, const json &obj, Manifest &mani
 
 	manifest.layer_declaration_order.push_back(name);
 	manifest.layers.emplace(name, std::move(layer));
+}
+
+void parse_vars(const json &root, Manifest &manifest, std::vector<Diagnostic> &diags)
+{
+	auto it = root.find("vars");
+	if (it == root.end()) {
+		return;
+	}
+	if (!it->is_object()) {
+		add_error(diags, "NXG-E005", "vars", "'vars' must be an object");
+		return;
+	}
+
+	for (auto v_it = it->begin(); v_it != it->end(); ++v_it) {
+		const std::string &var_name = v_it.key();
+		const std::string var_path = join_path("vars", var_name);
+		if (!is_valid_identifier(var_name)) {
+			add_error(diags, "NXG-E005", var_path, "invalid variable name '" + var_name + "'");
+			continue;
+		}
+		auto val = parse_raw_json_value(v_it.value());
+		if (!val.has_value()) {
+			add_error(diags, "NXG-E005", var_path,
+				  "variable initial value must be a boolean, finite number, or string");
+			continue;
+		}
+		manifest.var_declaration_order.push_back(var_name);
+		manifest.vars.emplace(var_name, std::move(*val));
+	}
 }
 
 void parse_layers(const json &root, Manifest &manifest, std::vector<Diagnostic> &diags)
@@ -795,10 +899,38 @@ void parse_control(const json &ctrl_obj, std::string_view ctrl_path, PanelSectio
 	}
 
 	check_unknown_fields(ctrl_obj, ctrl_path,
-			     {"type", "key", "label", "bind", "default", "tooltip", "placeholder", "maxLength",
-			      "multiline", "submitAction", "min", "max", "step", "slider", "unit", "options", "action",
-			      "style", "hotkey"},
+			     {"type",         "key",      "label",     "bind",        "default",   "tooltip",
+			      "buffered",     "persist",  "fullRow",   "placeholder", "maxLength", "multiline",
+			      "submitAction", "onAction", "offAction", "min",         "max",       "step",
+			      "slider",       "unit",     "options",   "action",      "style",     "hotkey"},
 			     diags);
+
+	auto buf_it = ctrl_obj.find("buffered");
+	if (buf_it != ctrl_obj.end()) {
+		if (!buf_it->is_boolean()) {
+			add_error(diags, "NXG-E005", join_path(ctrl_path, "buffered"), "'buffered' must be a boolean");
+		} else {
+			ctrl.buffered = buf_it->get<bool>();
+		}
+	}
+
+	auto per_it = ctrl_obj.find("persist");
+	if (per_it != ctrl_obj.end()) {
+		if (!per_it->is_boolean()) {
+			add_error(diags, "NXG-E005", join_path(ctrl_path, "persist"), "'persist' must be a boolean");
+		} else {
+			ctrl.persist = per_it->get<bool>();
+		}
+	}
+
+	auto fr_it = ctrl_obj.find("fullRow");
+	if (fr_it != ctrl_obj.end()) {
+		if (!fr_it->is_boolean()) {
+			add_error(diags, "NXG-E005", join_path(ctrl_path, "fullRow"), "'fullRow' must be a boolean");
+		} else {
+			ctrl.full_row = fr_it->get<bool>();
+		}
+	}
 
 	const bool requires_key = (ctrl.type != ControlType::Button && ctrl.type != ControlType::Label &&
 				   ctrl.type != ControlType::Separator);
@@ -987,6 +1119,34 @@ void parse_control(const json &ctrl_obj, std::string_view ctrl_path, PanelSectio
 				}
 
 				ctrl.options.push_back(std::move(opt));
+			}
+		}
+	} else if (ctrl.type == ControlType::Toggle) {
+		auto on_it = ctrl_obj.find("onAction");
+		if (on_it != ctrl_obj.end()) {
+			if (!on_it->is_string() || on_it->get<std::string>().empty()) {
+				add_error(diags, "NXG-E005", join_path(ctrl_path, "onAction"),
+					  "'onAction' must be a non-empty string");
+			} else {
+				ctrl.on_action = on_it->get<std::string>();
+			}
+		}
+		auto off_it = ctrl_obj.find("offAction");
+		if (off_it != ctrl_obj.end()) {
+			if (!off_it->is_string() || off_it->get<std::string>().empty()) {
+				add_error(diags, "NXG-E005", join_path(ctrl_path, "offAction"),
+					  "'offAction' must be a non-empty string");
+			} else {
+				ctrl.off_action = off_it->get<std::string>();
+			}
+		}
+		auto hk_it = ctrl_obj.find("hotkey");
+		if (hk_it != ctrl_obj.end()) {
+			if (!hk_it->is_string()) {
+				add_error(diags, "NXG-E005", join_path(ctrl_path, "hotkey"),
+					  "'hotkey' must be a string");
+			} else {
+				ctrl.hotkey = hk_it->get<std::string>();
 			}
 		}
 	} else if (ctrl.type == ControlType::Button) {
@@ -1470,6 +1630,315 @@ void parse_animations(const json &root, Manifest &manifest, std::vector<Diagnost
 	}
 }
 
+bool is_condition_ref_prefix(std::string_view s) noexcept
+{
+	return s.rfind("vars.", 0) == 0 || s.rfind("controls.", 0) == 0 || s.rfind("layers.", 0) == 0;
+}
+
+std::optional<ConditionOperand> parse_condition_operand(const json &val, std::string_view path,
+							std::vector<Diagnostic> &diags)
+{
+	auto raw = parse_raw_json_value(val);
+	if (!raw.has_value()) {
+		add_error(diags, "NXG-E005", std::string(path),
+			  "condition operand must be a boolean, finite number, or string");
+		return std::nullopt;
+	}
+	ConditionOperand op;
+	if (const auto *s = std::get_if<std::string>(&*raw)) {
+		if (is_condition_ref_prefix(*s)) {
+			op.is_ref = true;
+			op.ref_path = *s;
+			return op;
+		}
+	}
+	op.is_ref = false;
+	op.literal = std::move(*raw);
+	return op;
+}
+
+std::shared_ptr<ConditionDef> parse_condition(const json &obj, std::string_view cond_path,
+					      std::vector<Diagnostic> &diags, std::size_t depth)
+{
+	if (depth > kMaxConditionDepth) {
+		add_error(diags, "NXG-E060", std::string(cond_path),
+			  "condition nesting depth exceeds maximum (" + std::to_string(kMaxConditionDepth) + ")");
+		return nullptr;
+	}
+	if (!obj.is_object() || obj.size() != 1) {
+		add_error(diags, "NXG-E005", std::string(cond_path),
+			  "condition must be an object with a single operator key");
+		return nullptr;
+	}
+
+	auto it = obj.begin();
+	const std::string &op_key = it.key();
+	const json &arg = it.value();
+	const std::string arg_path = join_path(cond_path, op_key);
+
+	auto cond = std::make_shared<ConditionDef>();
+	cond->json_path = std::string(cond_path);
+
+	auto parse_binary = [&](ConditionOp op) -> std::shared_ptr<ConditionDef> {
+		cond->op = op;
+		if (!arg.is_array() || arg.size() != 2) {
+			add_error(diags, "NXG-E005", arg_path,
+				  "'" + op_key + "' requires a 2-element [lhs, rhs] array");
+			return nullptr;
+		}
+		auto lhs = parse_condition_operand(arg[0], index_path(arg_path, 0), diags);
+		auto rhs = parse_condition_operand(arg[1], index_path(arg_path, 1), diags);
+		if (!lhs.has_value() || !rhs.has_value()) {
+			return nullptr;
+		}
+		cond->lhs = std::move(*lhs);
+		cond->rhs = std::move(*rhs);
+		return cond;
+	};
+
+	if (op_key == "eq") {
+		return parse_binary(ConditionOp::Eq);
+	}
+	if (op_key == "ne") {
+		return parse_binary(ConditionOp::Ne);
+	}
+	if (op_key == "gt") {
+		return parse_binary(ConditionOp::Gt);
+	}
+	if (op_key == "gte") {
+		return parse_binary(ConditionOp::Gte);
+	}
+	if (op_key == "lt") {
+		return parse_binary(ConditionOp::Lt);
+	}
+	if (op_key == "lte") {
+		return parse_binary(ConditionOp::Lte);
+	}
+	if (op_key == "empty" || op_key == "notEmpty") {
+		cond->op = (op_key == "empty") ? ConditionOp::Empty : ConditionOp::NotEmpty;
+		if (!arg.is_string() || arg.get<std::string>().empty()) {
+			add_error(diags, "NXG-E005", arg_path, "'" + op_key + "' requires a reference string");
+			return nullptr;
+		}
+		cond->target_ref_or_clip = arg.get<std::string>();
+		return cond;
+	}
+	if (op_key == "clipActive") {
+		cond->op = ConditionOp::ClipActive;
+		if (!arg.is_string() || arg.get<std::string>().empty()) {
+			add_error(diags, "NXG-E005", arg_path, "'clipActive' requires a non-empty clip name");
+			return nullptr;
+		}
+		cond->target_ref_or_clip = arg.get<std::string>();
+		return cond;
+	}
+	if (op_key == "and" || op_key == "or") {
+		cond->op = (op_key == "and") ? ConditionOp::And : ConditionOp::Or;
+		if (!arg.is_array() || arg.empty()) {
+			add_error(diags, "NXG-E005", arg_path,
+				  "'" + op_key + "' requires a non-empty array of conditions");
+			return nullptr;
+		}
+		for (std::size_t i = 0; i < arg.size(); ++i) {
+			auto child = parse_condition(arg[i], index_path(arg_path, i), diags, depth + 1);
+			if (child) {
+				cond->children.push_back(std::move(child));
+			}
+		}
+		return cond;
+	}
+	if (op_key == "not") {
+		cond->op = ConditionOp::Not;
+		auto child = parse_condition(arg, arg_path, diags, depth + 1);
+		if (!child) {
+			return nullptr;
+		}
+		cond->children.push_back(std::move(child));
+		return cond;
+	}
+
+	add_error(diags, "NXG-E005", arg_path, "unknown condition operator '" + op_key + "'");
+	return nullptr;
+}
+
+void parse_action_step_list(const json &arr, std::string_view list_path, std::vector<ActionStepDef> &out_steps,
+			    std::vector<Diagnostic> &diags, std::size_t if_depth)
+{
+	if (if_depth > kMaxActionIfDepth) {
+		add_error(diags, "NXG-E060", std::string(list_path),
+			  "conditional action nesting depth exceeds maximum (" + std::to_string(kMaxActionIfDepth) +
+				  ")");
+		return;
+	}
+
+	for (std::size_t i = 0; i < arr.size(); ++i) {
+		const std::string step_path = index_path(list_path, i);
+		const json &s_obj = arr[i];
+		if (!s_obj.is_object()) {
+			add_error(diags, "NXG-E005", step_path, "action step must be an object");
+			continue;
+		}
+		check_unknown_fields(s_obj, step_path,
+				     {"play", "stop", "set", "call", "setVar", "value", "commit", "cancelGroup", "if",
+				      "then", "else", "delay", "after", "group"},
+				     diags);
+
+		int verb_count = 0;
+		ActionStepDef step;
+		step.json_path = step_path;
+
+		for (const auto &[verb, kind] : std::initializer_list<std::pair<const char *, ActionStepType>>{
+			     {"play", ActionStepType::Play},
+			     {"stop", ActionStepType::Stop},
+			     {"set", ActionStepType::Set},
+			     {"call", ActionStepType::Call},
+			     {"setVar", ActionStepType::SetVar},
+			     {"cancelGroup", ActionStepType::CancelGroup},
+		     }) {
+			auto v_it = s_obj.find(verb);
+			if (v_it != s_obj.end()) {
+				++verb_count;
+				step.type = kind;
+				if (!v_it->is_string() || v_it->get<std::string>().empty()) {
+					add_error(diags, "NXG-E005", join_path(step_path, verb),
+						  std::string("action step '") + verb + "' must be a non-empty string");
+				} else {
+					step.target = v_it->get<std::string>();
+				}
+			}
+		}
+
+		auto commit_it = s_obj.find("commit");
+		if (commit_it != s_obj.end()) {
+			++verb_count;
+			step.type = ActionStepType::Commit;
+			if (commit_it->is_string()) {
+				const std::string key = commit_it->get<std::string>();
+				if (key.empty()) {
+					add_error(diags, "NXG-E005", join_path(step_path, "commit"),
+						  "'commit' string must not be empty");
+				} else if (key == "all") {
+					step.commit_all = true;
+				} else {
+					step.commit_keys.push_back(key);
+				}
+			} else if (commit_it->is_array() && !commit_it->empty()) {
+				for (std::size_t k = 0; k < commit_it->size(); ++k) {
+					const json &elem = (*commit_it)[k];
+					if (!elem.is_string() || elem.get<std::string>().empty()) {
+						add_error(diags, "NXG-E005",
+							  index_path(join_path(step_path, "commit"), k),
+							  "'commit' array items must be non-empty strings");
+					} else {
+						step.commit_keys.push_back(elem.get<std::string>());
+					}
+				}
+			} else {
+				add_error(
+					diags, "NXG-E005", join_path(step_path, "commit"),
+					"'commit' must be \"all\", a control key string, or a non-empty array of keys");
+			}
+		}
+
+		auto if_it = s_obj.find("if");
+		if (if_it != s_obj.end()) {
+			++verb_count;
+			step.type = ActionStepType::If;
+			step.condition = parse_condition(*if_it, join_path(step_path, "if"), diags, 1);
+
+			auto then_it = s_obj.find("then");
+			if (then_it == s_obj.end() || !then_it->is_array() || then_it->empty()) {
+				add_error(diags, "NXG-E005", join_path(step_path, "then"),
+					  "'if' step requires non-empty 'then' array");
+			} else {
+				parse_action_step_list(*then_it, join_path(step_path, "then"), step.then_steps, diags,
+						       if_depth + 1);
+			}
+
+			auto else_it = s_obj.find("else");
+			if (else_it != s_obj.end()) {
+				if (!else_it->is_array()) {
+					add_error(diags, "NXG-E005", join_path(step_path, "else"),
+						  "'else' must be an array of steps");
+				} else {
+					parse_action_step_list(*else_it, join_path(step_path, "else"), step.else_steps,
+							       diags, if_depth + 1);
+				}
+			}
+		}
+
+		if (verb_count != 1) {
+			add_error(diags, "NXG-E005", step_path,
+				  "action step must contain exactly one of 'play', 'stop', 'set', 'call', 'setVar', "
+				  "'commit', 'cancelGroup', or 'if'");
+			continue;
+		}
+
+		auto val_it = s_obj.find("value");
+		if (step.type == ActionStepType::SetVar) {
+			if (val_it == s_obj.end()) {
+				add_error(diags, "NXG-E005", join_path(step_path, "value"),
+					  "'setVar' step requires 'value'");
+			} else {
+				auto parsed_val = parse_raw_json_value(*val_it);
+				if (!parsed_val.has_value()) {
+					add_error(diags, "NXG-E005", join_path(step_path, "value"),
+						  "'setVar' value must be a boolean, finite number, or string");
+				} else {
+					step.value = std::move(*parsed_val);
+				}
+			}
+		} else if (val_it != s_obj.end()) {
+			add_warning(diags, "NXG-W004", join_path(step_path, "value"),
+				    "'value' is only valid on 'setVar' steps (ignored)");
+		}
+
+		if (step.type != ActionStepType::If) {
+			if (s_obj.contains("then")) {
+				add_warning(diags, "NXG-W004", join_path(step_path, "then"),
+					    "'then' is only valid on 'if' steps (ignored)");
+			}
+			if (s_obj.contains("else")) {
+				add_warning(diags, "NXG-W004", join_path(step_path, "else"),
+					    "'else' is only valid on 'if' steps (ignored)");
+			}
+		}
+
+		auto delay_it = s_obj.find("delay");
+		if (delay_it != s_obj.end()) {
+			if (!delay_it->is_number() || !std::isfinite(delay_it->get<double>()) ||
+			    delay_it->get<double>() < 0.0) {
+				add_error(diags, "NXG-E005", join_path(step_path, "delay"),
+					  "action step 'delay' must be a non-negative finite number");
+			} else {
+				step.delay = delay_it->get<double>();
+			}
+		}
+
+		auto after_it = s_obj.find("after");
+		if (after_it != s_obj.end()) {
+			if (!after_it->is_string() || after_it->get<std::string>().empty()) {
+				add_error(diags, "NXG-E005", join_path(step_path, "after"),
+					  "action step 'after' must be a non-empty clip name");
+			} else {
+				step.after_clip = after_it->get<std::string>();
+			}
+		}
+
+		auto grp_it = s_obj.find("group");
+		if (grp_it != s_obj.end()) {
+			if (!grp_it->is_string() || grp_it->get<std::string>().empty()) {
+				add_error(diags, "NXG-E005", join_path(step_path, "group"),
+					  "action step 'group' must be a non-empty string");
+			} else {
+				step.group = grp_it->get<std::string>();
+			}
+		}
+
+		out_steps.push_back(std::move(step));
+	}
+}
+
 void parse_actions(const json &root, Manifest &manifest, std::vector<Diagnostic> &diags)
 {
 	auto it = root.find("actions");
@@ -1487,67 +1956,61 @@ void parse_actions(const json &root, Manifest &manifest, std::vector<Diagnostic>
 		if (!is_valid_identifier(act_name)) {
 			add_error(diags, "NXG-E005", act_path, "invalid action name '" + act_name + "'");
 		}
-		if (!a_it.value().is_array()) {
-			add_error(diags, "NXG-E005", act_path, "action definition must be an array of steps");
-			continue;
-		}
 
-		std::vector<ActionStepDef> steps;
-		const json &arr = a_it.value();
-		for (std::size_t i = 0; i < arr.size(); ++i) {
-			const std::string step_path = index_path(act_path, i);
-			const json &s_obj = arr[i];
-			if (!s_obj.is_object()) {
-				add_error(diags, "NXG-E005", step_path, "action step must be an object");
-				continue;
+		ActionDef action;
+		action.name = act_name;
+		action.json_path = act_path;
+
+		if (a_it.value().is_array()) {
+			parse_action_step_list(a_it.value(), act_path, action.steps, diags, 0);
+		} else if (a_it.value().is_object()) {
+			const json &a_obj = a_it.value();
+			check_unknown_fields(a_obj, act_path, {"steps", "queue", "policy"}, diags);
+
+			auto q_it = a_obj.find("queue");
+			if (q_it != a_obj.end()) {
+				if (!q_it->is_string() || q_it->get<std::string>().empty() ||
+				    !is_valid_identifier(q_it->get<std::string>())) {
+					add_error(diags, "NXG-E005", join_path(act_path, "queue"),
+						  "action 'queue' must be a valid non-empty identifier");
+				} else {
+					action.queue = q_it->get<std::string>();
+				}
 			}
-			check_unknown_fields(s_obj, step_path, {"play", "stop", "set", "call", "delay"}, diags);
 
-			int verb_count = 0;
-			ActionStepDef step;
-			step.json_path = step_path;
-
-			for (const auto &[verb, kind] : std::initializer_list<std::pair<const char *, ActionStepType>>{
-				     {"play", ActionStepType::Play},
-				     {"stop", ActionStepType::Stop},
-				     {"set", ActionStepType::Set},
-				     {"call", ActionStepType::Call},
-			     }) {
-				auto v_it = s_obj.find(verb);
-				if (v_it != s_obj.end()) {
-					++verb_count;
-					step.type = kind;
-					if (!v_it->is_string() || v_it->get<std::string>().empty()) {
-						add_error(diags, "NXG-E005", join_path(step_path, verb),
-							  std::string("action step '") + verb +
-								  "' must be a non-empty string");
+			auto pol_it = a_obj.find("policy");
+			if (pol_it != a_obj.end()) {
+				if (!pol_it->is_string()) {
+					add_error(diags, "NXG-E005", join_path(act_path, "policy"),
+						  "action 'policy' must be \"queue\" or \"interrupt\"");
+				} else {
+					const std::string p = pol_it->get<std::string>();
+					if (p == "queue") {
+						action.policy = ActionPolicy::Queue;
+					} else if (p == "interrupt") {
+						action.policy = ActionPolicy::Interrupt;
 					} else {
-						step.target = v_it->get<std::string>();
+						add_error(diags, "NXG-E005", join_path(act_path, "policy"),
+							  "action 'policy' must be \"queue\" or \"interrupt\"");
 					}
 				}
 			}
 
-			if (verb_count != 1) {
-				add_error(diags, "NXG-E005", step_path,
-					  "action step must contain exactly one of 'play', 'stop', 'set', or 'call'");
-				continue;
+			auto steps_it = a_obj.find("steps");
+			if (steps_it == a_obj.end() || !steps_it->is_array()) {
+				add_error(diags, "NXG-E005", join_path(act_path, "steps"),
+					  "action object requires a 'steps' array");
+			} else {
+				parse_action_step_list(*steps_it, join_path(act_path, "steps"), action.steps, diags, 0);
 			}
-
-			auto delay_it = s_obj.find("delay");
-			if (delay_it != s_obj.end()) {
-				if (!delay_it->is_number() || delay_it->get<double>() < 0.0) {
-					add_error(diags, "NXG-E005", join_path(step_path, "delay"),
-						  "action step 'delay' must be a non-negative number");
-				} else {
-					step.delay = delay_it->get<double>();
-				}
-			}
-
-			steps.push_back(std::move(step));
+		} else {
+			add_error(diags, "NXG-E005", act_path,
+				  "action definition must be an array of steps or an action object");
+			continue;
 		}
 
 		manifest.action_declaration_order.push_back(act_name);
-		manifest.actions.emplace(act_name, std::move(steps));
+		manifest.actions.emplace(act_name, std::move(action));
 	}
 }
 
@@ -1621,12 +2084,30 @@ std::optional<Manifest> parse_manifest_json(std::string_view json_text, std::vec
 	const json root = json::parse(json_text.begin(), json_text.end(), cb, /*allow_exceptions=*/false,
 				      /*ignore_comments=*/false);
 	if (root.is_discarded()) {
-		add_error(diagnostics, "NXG-E001", "", "invalid JSON syntax in manifest.json");
+		SyntaxErrorSax err_sax;
+		json::sax_parse(json_text.begin(), json_text.end(), &err_sax, json::input_format_t::json,
+				/*strict=*/true, /*ignore_comments=*/false);
+		if (err_sax.has_error) {
+			const std::size_t byte_off = (err_sax.error_position > 0) ? (err_sax.error_position - 1) : 0;
+			const JsonSourceLocation loc = byte_offset_to_location(json_text, byte_off);
+			const std::string msg = err_sax.error_detail.empty()
+							? std::string("invalid JSON syntax in manifest.json")
+							: ("invalid JSON syntax: " + err_sax.error_detail);
+			diagnostics.push_back(
+				Diagnostic{DiagnosticSeverity::Error, "NXG-E001", "", msg, loc.line, loc.column});
+		} else {
+			add_error(diagnostics, "NXG-E001", "", "invalid JSON syntax in manifest.json");
+		}
 		return std::nullopt;
 	}
 
+	const JsonLocationIndex loc_index = JsonLocationIndex::build(json_text);
+
 	if (!root.is_object()) {
-		add_error(diagnostics, "NXG-E005", "", "manifest root must be a JSON object");
+		const JsonSourceLocation root_loc = loc_index.find("").value_or(JsonSourceLocation{1, 1});
+		diagnostics.push_back(Diagnostic{DiagnosticSeverity::Error, "NXG-E005", "",
+						 "manifest root must be a JSON object", root_loc.line,
+						 root_loc.column});
 		return std::nullopt;
 	}
 
@@ -1636,8 +2117,8 @@ std::optional<Manifest> parse_manifest_json(std::string_view json_text, std::vec
 	}
 
 	check_unknown_fields(root, "",
-			     {"schema", "meta", "canvas", "svg", "fonts", "layers", "states", "initialState", "panel",
-			      "animations", "actions"},
+			     {"schema", "meta", "canvas", "svg", "fonts", "vars", "layers", "states", "initialState",
+			      "panel", "animations", "actions"},
 			     diagnostics, /*allow_dollar_schema=*/true);
 
 	Manifest manifest;
@@ -1673,11 +2154,14 @@ std::optional<Manifest> parse_manifest_json(std::string_view json_text, std::vec
 	parse_meta(root, manifest, diagnostics);
 	parse_canvas(root, manifest, diagnostics);
 	parse_fonts(root, manifest, diagnostics);
+	parse_vars(root, manifest, diagnostics);
 	parse_layers(root, manifest, diagnostics);
 	parse_states(root, manifest, diagnostics);
 	parse_panel(root, manifest, diagnostics);
 	parse_animations(root, manifest, diagnostics);
 	parse_actions(root, manifest, diagnostics);
+
+	attach_diagnostic_locations(diagnostics, loc_index);
 
 	return manifest;
 }

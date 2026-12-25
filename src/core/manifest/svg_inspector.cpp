@@ -113,9 +113,65 @@ bool is_external_href(std::string_view href)
 	return !is_safe_relative_path_syntax(href);
 }
 
+bool iequals_ascii(std::string_view a, std::string_view b) noexcept
+{
+	if (a.size() != b.size()) {
+		return false;
+	}
+	for (std::size_t i = 0; i < a.size(); ++i) {
+		const char ca = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] + ('a' - 'A')) : a[i];
+		const char cb = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] + ('a' - 'A')) : b[i];
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return true;
+}
+
+std::string_view trim_ascii(std::string_view sv) noexcept
+{
+	while (!sv.empty() && is_space(sv.front())) {
+		sv.remove_prefix(1);
+	}
+	while (!sv.empty() && is_space(sv.back())) {
+		sv.remove_suffix(1);
+	}
+	return sv;
+}
+
+bool has_display_none(const std::unordered_map<std::string, std::string> &attrs) noexcept
+{
+	auto d_it = attrs.find("display");
+	if (d_it != attrs.end() && iequals_ascii(trim_ascii(d_it->second), "none")) {
+		return true;
+	}
+	auto s_it = attrs.find("style");
+	if (s_it != attrs.end()) {
+		std::string_view style(s_it->second);
+		while (!style.empty()) {
+			const std::size_t semi = style.find(';');
+			const std::string_view decl = (semi == std::string_view::npos) ? style : style.substr(0, semi);
+			const std::size_t colon = decl.find(':');
+			if (colon != std::string_view::npos) {
+				const std::string_view prop = trim_ascii(decl.substr(0, colon));
+				const std::string_view val = trim_ascii(decl.substr(colon + 1));
+				if (iequals_ascii(prop, "display") && iequals_ascii(val, "none")) {
+					return true;
+				}
+			}
+			if (semi == std::string_view::npos) {
+				break;
+			}
+			style.remove_prefix(semi + 1);
+		}
+	}
+	return false;
+}
+
 struct ActiveElement {
 	std::string tag;
 	std::string id;
+	bool hidden_display{false};
 };
 
 } // namespace
@@ -416,12 +472,14 @@ Result<SvgInspectionResult> inspect_svg(std::string_view svg_content)
 			}
 		}
 
-		if (is_visual_primitive_tag(local_tag)) {
+		const bool in_hidden = (!stack.empty() && stack.back().hidden_display) || has_display_none(attrs);
+
+		if (!in_hidden && is_visual_primitive_tag(local_tag)) {
 			result.visual_primitives.push_back(SvgVisualNode{local_tag, elem_id, ancestor_ids});
 		}
 
 		if (!self_closing) {
-			stack.push_back(ActiveElement{tag_name, elem_id});
+			stack.push_back(ActiveElement{tag_name, elem_id, in_hidden});
 		} else if (stack.empty() && found_svg_root) {
 			root_closed = true;
 		}

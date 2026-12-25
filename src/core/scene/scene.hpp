@@ -31,6 +31,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "core/manifest/manifest_types.hpp"
 #include "core/manifest/manifest_validator.hpp"
+#include "core/engine/engine_types.hpp"
 #include "core/util/color.hpp"
 #include "core/util/mat2d.hpp"
 #include "core/util/property_path.hpp"
@@ -146,6 +147,8 @@ struct SceneLayer {
 	double line_height{1.2};
 	double letter_spacing{0.0};
 	bool uppercase{false};
+	std::string clock_format;
+	double measured_text_width{0.0};
 
 	// Static image layout configuration from LayerDef
 	ImageFit fit{ImageFit::Contain};
@@ -188,6 +191,15 @@ public:
 	 * and optionally recomputes world transforms.
 	 */
 	void set_layer_rest_bbox(std::size_t layer_index, const Rect2D &bbox, bool evaluate_now = true);
+
+	/**
+	 * Records the measured horizontal advance width of a rasterized text layer (in canvas units)
+	 * for `TextOverflow::ScaleX` GPU width clamping.
+	 */
+	void set_layer_measured_text_width(std::size_t layer_index, double width) noexcept;
+
+	bool has_clock_layers() const noexcept { return has_clock_layers_; }
+	bool set_layer_clock_text_if_changed(std::size_t layer_index, std::string_view text);
 
 	/**
 	 * Fast indexed property accessors used by the animation hot path (no string lookups/allocations).
@@ -259,21 +271,25 @@ public:
 	 */
 	void evaluate_transforms() noexcept;
 
-	const std::unordered_map<std::string, PropertyValue> &control_values() const noexcept
-	{
-		return control_values_;
-	}
+	const ControlValueMap &control_values() const noexcept { return control_values_; }
 
-	std::unordered_map<std::string, PropertyValue> &mutable_control_values() noexcept { return control_values_; }
+	ControlValueMap &mutable_control_values() noexcept { return control_values_; }
 
+	const PropertyValue *find_control_value(std::string_view key) const noexcept;
 	void set_control_value(std::string_view key, PropertyValue value);
+
+	const PropertyValue *get_var(std::string_view name) const noexcept;
+	bool set_var(std::string_view name, PropertyValue value);
+	const std::map<std::string, PropertyValue, std::less<>> &vars() const noexcept { return vars_; }
 
 private:
 	CanvasDef canvas_{};
 	std::vector<SceneLayer> layers_;
 	std::map<std::string, std::size_t, std::less<>> name_to_index_;
 	std::map<std::string, StateDef, std::less<>> states_;
-	std::unordered_map<std::string, PropertyValue> control_values_;
+	std::map<std::string, PropertyValue, std::less<>> vars_;
+	ControlValueMap control_values_;
+	bool has_clock_layers_{false};
 	bool transforms_dirty_{true};
 	bool any_layer_dirty_{true};
 };

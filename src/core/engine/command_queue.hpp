@@ -41,6 +41,11 @@ struct CmdSetControl {
 	ChangeOrigin origin{ChangeOrigin::Ui};
 };
 
+struct CmdToggleControl {
+	std::string key;
+	ChangeOrigin origin{ChangeOrigin::Hotkey};
+};
+
 struct CmdSetProperty {
 	std::string path;
 	PropertyValue value;
@@ -101,9 +106,9 @@ struct CmdResetControls {
 	ChangeOrigin origin{ChangeOrigin::Ui};
 };
 
-using Command =
-	std::variant<CmdSetControl, CmdSetProperty, CmdSetMany, CmdTake, CmdApplyState, CmdRunAction, CmdPlay, CmdStop,
-		     CmdApplyLoadedTemplate, CmdReportTemplateError, CmdClearTemplate, CmdResetOnShow, CmdResetControls>;
+using Command = std::variant<CmdSetControl, CmdToggleControl, CmdSetProperty, CmdSetMany, CmdTake, CmdApplyState,
+			     CmdRunAction, CmdPlay, CmdStop, CmdApplyLoadedTemplate, CmdReportTemplateError,
+			     CmdClearTemplate, CmdResetOnShow, CmdResetControls>;
 
 /**
  * Thread-safe bounded MPSC command queue.

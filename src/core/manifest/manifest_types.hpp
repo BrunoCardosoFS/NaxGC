@@ -21,6 +21,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,6 +45,9 @@ constexpr std::size_t kMaxClips = 512;
 constexpr std::size_t kMaxTriggersPerClip = 64;
 constexpr std::size_t kMaxTriggerDepth = 16;
 constexpr std::size_t kMaxActiveClipInstances = 256;
+constexpr std::size_t kMaxConditionDepth = 8;
+constexpr std::size_t kMaxActionIfDepth = 8;
+constexpr std::size_t kMaxClockFormatLength = 64;
 
 using PropertyValue = std::variant<bool, double, std::string, Color>;
 
@@ -122,6 +126,7 @@ enum class TextOverflow {
 	Clip,
 	Ellipsis,
 	Wrap,
+	ScaleX,
 };
 
 enum class ImageFit {
@@ -163,6 +168,7 @@ struct LayerDef {
 	double line_height{1.2};
 	double letter_spacing{0.0};
 	bool uppercase{false};
+	std::optional<std::string> clock_format;
 
 	// Image-specific
 	std::string src;
@@ -343,11 +349,20 @@ struct ControlDef {
 	std::optional<PropertyValue> default_value;
 	std::string tooltip;
 
+	// Common panel control options
+	bool buffered{false};
+	bool persist{true};
+	bool full_row{false};
+
 	// Text control
 	std::string placeholder;
 	std::optional<int> max_length;
 	bool multiline{false};
 	std::optional<std::string> submit_action;
+
+	// Toggle control
+	std::optional<std::string> on_action;
+	std::optional<std::string> off_action;
 
 	// Number control
 	std::optional<double> min;
@@ -359,7 +374,7 @@ struct ControlDef {
 	// Dropdown control
 	std::vector<DropdownOptionDef> options;
 
-	// Button control
+	// Button & Toggle control
 	std::string action;
 	ButtonStyle style{ButtonStyle::Default};
 	std::string hotkey;
@@ -378,11 +393,45 @@ struct PanelDef {
 	std::vector<PanelSectionDef> sections;
 };
 
+struct ConditionOperand {
+	bool is_ref{false};
+	std::string ref_path;
+	PropertyValue literal{};
+};
+
+enum class ConditionOp {
+	Eq,
+	Ne,
+	Gt,
+	Gte,
+	Lt,
+	Lte,
+	Empty,
+	NotEmpty,
+	ClipActive,
+	And,
+	Or,
+	Not,
+};
+
+struct ConditionDef {
+	std::string json_path;
+	ConditionOp op{ConditionOp::Eq};
+	std::optional<ConditionOperand> lhs;
+	std::optional<ConditionOperand> rhs;
+	std::string target_ref_or_clip;
+	std::vector<std::shared_ptr<ConditionDef>> children;
+};
+
 enum class ActionStepType {
 	Play,
 	Stop,
 	Set,
 	Call,
+	SetVar,
+	Commit,
+	CancelGroup,
+	If,
 };
 
 struct ActionStepDef {
@@ -390,6 +439,27 @@ struct ActionStepDef {
 	ActionStepType type{ActionStepType::Play};
 	std::string target;
 	double delay{0.0};
+	std::optional<std::string> after_clip;
+	std::string group;
+	std::optional<PropertyValue> value;
+	std::vector<std::string> commit_keys;
+	bool commit_all{false};
+	std::shared_ptr<ConditionDef> condition;
+	std::vector<ActionStepDef> then_steps;
+	std::vector<ActionStepDef> else_steps;
+};
+
+enum class ActionPolicy {
+	Queue,
+	Interrupt,
+};
+
+struct ActionDef {
+	std::string name;
+	std::string json_path;
+	std::string queue{"default"};
+	ActionPolicy policy{ActionPolicy::Queue};
+	std::vector<ActionStepDef> steps;
 };
 
 struct StateEntryDef {
@@ -411,6 +481,8 @@ struct Manifest {
 	std::string svg;
 	std::optional<std::string> initial_state;
 	std::vector<FontDef> fonts;
+	std::unordered_map<std::string, PropertyValue> vars;
+	std::vector<std::string> var_declaration_order;
 	std::unordered_map<std::string, LayerDef> layers;
 	std::vector<std::string> layer_declaration_order;
 	std::unordered_map<std::string, StateDef> states;
@@ -418,7 +490,7 @@ struct Manifest {
 	std::optional<PanelDef> panel;
 	std::unordered_map<std::string, ClipDef> animations;
 	std::vector<std::string> clip_declaration_order;
-	std::unordered_map<std::string, std::vector<ActionStepDef>> actions;
+	std::unordered_map<std::string, ActionDef> actions;
 	std::vector<std::string> action_declaration_order;
 };
 

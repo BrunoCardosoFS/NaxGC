@@ -36,12 +36,14 @@ struct TriggerSpawnRequest {
 	double speed{1.0};
 	TriggerMode mode{TriggerMode::Linked};
 	uint64_t parent_id{0};
+	std::string_view queue_name{};
 };
 
 class ClipInstance {
 public:
 	ClipInstance(uint64_t id, const ClipDef &def, const Scene &scene, double start_time = 0.0, double speed = 1.0,
-		     TriggerMode mode = TriggerMode::Detached, std::optional<uint64_t> parent_id = std::nullopt);
+		     TriggerMode mode = TriggerMode::Detached, std::optional<uint64_t> parent_id = std::nullopt,
+		     std::string_view queue_name = {});
 
 	uint64_t id() const noexcept { return id_; }
 	const std::string &clip_name() const noexcept { return clip_def_->name; }
@@ -50,6 +52,7 @@ public:
 	double local_time() const noexcept { return local_time_; }
 	double speed() const noexcept { return speed_; }
 	TriggerMode mode() const noexcept { return mode_; }
+	std::string_view queue_name() const noexcept { return queue_name_; }
 
 	std::optional<uint64_t> parent_id() const noexcept { return parent_id_; }
 	const std::vector<uint64_t> &children_ids() const noexcept { return children_ids_; }
@@ -87,6 +90,7 @@ private:
 	double speed_{1.0};
 	TriggerMode mode_{TriggerMode::Detached};
 	std::optional<uint64_t> parent_id_;
+	std::string_view queue_name_{};
 	std::vector<uint64_t> children_ids_;
 
 	std::vector<ActiveTrackState> track_states_;

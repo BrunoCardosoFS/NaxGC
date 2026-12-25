@@ -445,6 +445,9 @@ Scene Scene::from_template(const LoadedTemplate &tpl, bool apply_initial_state)
 	for (const auto &kv : manifest.states) {
 		scene.states_.emplace(kv.first, kv.second);
 	}
+	for (const auto &kv : manifest.vars) {
+		scene.vars_.emplace(kv.first, kv.second);
+	}
 
 	// Build SVG id -> order rank map so layers are sorted in exact SVG z-order
 	std::unordered_map<std::string, std::size_t> svg_id_order;
@@ -503,6 +506,10 @@ Scene Scene::from_template(const LoadedTemplate &tpl, bool apply_initial_state)
 		layer.line_height = ldef.line_height;
 		layer.letter_spacing = ldef.letter_spacing;
 		layer.uppercase = ldef.uppercase;
+		if (ldef.clock_format.has_value()) {
+			layer.clock_format = *ldef.clock_format;
+			scene.has_clock_layers_ = true;
+		}
 
 		// Image config
 		layer.fit = ldef.fit;
@@ -615,9 +622,39 @@ Scene Scene::from_template(const LoadedTemplate &tpl, bool apply_initial_state)
 	return scene;
 }
 
+const PropertyValue *Scene::find_control_value(std::string_view key) const noexcept
+{
+	auto it = control_values_.find(key);
+	return (it != control_values_.end()) ? &it->second : nullptr;
+}
+
 void Scene::set_control_value(std::string_view key, PropertyValue value)
 {
-	control_values_[std::string(key)] = std::move(value);
+	auto it = control_values_.find(key);
+	if (it != control_values_.end()) {
+		it->second = std::move(value);
+	} else {
+		control_values_.emplace(std::string(key), std::move(value));
+	}
+}
+
+const PropertyValue *Scene::get_var(std::string_view name) const noexcept
+{
+	auto it = vars_.find(name);
+	return (it != vars_.end()) ? &it->second : nullptr;
+}
+
+bool Scene::set_var(std::string_view name, PropertyValue value)
+{
+	auto it = vars_.find(name);
+	if (it == vars_.end()) {
+		return false;
+	}
+	if (it->second == value) {
+		return false;
+	}
+	it->second = std::move(value);
+	return true;
 }
 
 const SceneLayer *Scene::find_layer(std::string_view name) const noexcept
@@ -657,6 +694,35 @@ void Scene::set_layer_rest_bbox(std::size_t layer_index, const Rect2D &bbox, boo
 	if (evaluate_now) {
 		evaluate_transforms();
 	}
+}
+
+void Scene::set_layer_measured_text_width(std::size_t layer_index, double width) noexcept
+{
+	if (layer_index >= layers_.size()) {
+		return;
+	}
+	const double clamped_w = std::max(0.0, width);
+	if (std::abs(layers_[layer_index].measured_text_width - clamped_w) > 1e-4) {
+		layers_[layer_index].measured_text_width = clamped_w;
+		transforms_dirty_ = true;
+	}
+}
+
+bool Scene::set_layer_clock_text_if_changed(std::size_t layer_index, std::string_view text)
+{
+	if (layer_index >= layers_.size()) {
+		return false;
+	}
+	SceneLayer &layer = layers_[layer_index];
+	if (layer.type != LayerType::Text || layer.props.text.base == text) {
+		return false;
+	}
+	layer.props.text.base.assign(text.data(), text.size());
+	if (!layer.props.text.animated.has_value()) {
+		layer.content_dirty = true;
+		any_layer_dirty_ = true;
+	}
+	return true;
 }
 
 Result<void> Scene::set_layer_property_base(std::string_view layer_name, std::string_view prop_name,
@@ -854,6 +920,11 @@ Result<void> Scene::apply_state(std::string_view state_name)
 	}
 
 	for (const auto &entry : it->second.entries) {
+		std::string_view var_name;
+		if (split_var_path(entry.path, var_name)) {
+			set_var(var_name, entry.value);
+			continue;
+		}
 		auto res = set_property_base(entry.path, entry.value);
 		if (res.is_err()) {
 			return res;
@@ -891,8 +962,15 @@ void Scene::evaluate_transforms() noexcept
 		const double dx = layer.props.x.effective();
 		const double dy = layer.props.y.effective();
 		const double s = layer.props.scale.effective();
-		const double sx = s * layer.props.scale_x.effective();
+		double sx = s * layer.props.scale_x.effective();
 		const double sy = s * layer.props.scale_y.effective();
+		if (layer.type == LayerType::Text && layer.overflow == TextOverflow::ScaleX &&
+		    layer.measured_text_width > 0.0 && layer.rest_bbox.width > 0.0) {
+			const double max_sx = layer.rest_bbox.width / layer.measured_text_width;
+			if (std::abs(sx) > max_sx) {
+				sx = std::copysign(max_sx, sx);
+			}
+		}
 		const double rot = layer.props.rotation.effective();
 		const double local_op = std::clamp(layer.props.opacity.effective(), 0.0, 1.0);
 		const bool local_vis = layer.props.visible.effective();

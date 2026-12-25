@@ -38,11 +38,19 @@ namespace naxgc {
 
 constexpr double kDefaultMaxDt = 0.1; // 100 ms
 
+struct ActiveClipDebugInfo {
+	std::string_view name;
+	double time{0.0};
+	double duration{0.0};
+	bool loop{false};
+};
+
 struct AnimatorEventCallbacks {
 	std::function<void(std::string_view clip_name, std::optional<std::string_view> parent_clip_name)>
 		on_clip_started;
 	std::function<void(std::string_view clip_name, bool stopped)> on_clip_finished;
 	std::function<void(std::string_view state_name)> on_state_applied;
+	std::function<void(const ActionStepDef &step)> on_commit_controls;
 };
 
 class Animator {
@@ -69,7 +77,8 @@ public:
 	 * Returns NXG-R003 if the clip does not exist.
 	 */
 	Result<void> play(std::string_view clip_name, double start_offset = 0.0, double speed = 1.0,
-			  TriggerMode mode = TriggerMode::Detached, std::optional<uint64_t> parent_id = std::nullopt);
+			  TriggerMode mode = TriggerMode::Detached, std::optional<uint64_t> parent_id = std::nullopt,
+			  std::string_view queue_name = {});
 
 	/**
 	 * Stops playing a named clip and cancels its linked descendants.
@@ -99,6 +108,12 @@ public:
 	std::vector<std::string> active_clip_names() const;
 
 	/**
+	 * Appends active clip debug snapshots into `out` (after clearing it), avoiding heap allocations
+	 * when `out` has sufficient reserved capacity.
+	 */
+	void collect_active_clips_debug(std::vector<ActiveClipDebugInfo> &out) const;
+
+	/**
 	 * Checks if any instance of a named clip is currently running.
 	 */
 	bool is_clip_active(std::string_view clip_name) const;
@@ -124,25 +139,42 @@ private:
 	uint64_t next_instance_id_{0};
 	std::vector<std::unique_ptr<ClipInstance>> active_instances_;
 
+	struct QueuedAction {
+		std::string_view queue;
+		const ActionDef *action{nullptr};
+	};
+
 	std::map<std::string_view, const ClipDef *, std::less<>> clip_lookup_;
-	std::map<std::string_view, const std::vector<ActionStepDef> *, std::less<>> action_lookup_;
+	std::map<std::string_view, const ActionDef *, std::less<>> action_lookup_;
+	std::vector<QueuedAction> queued_actions_;
 
 	// Reusable scratch buffers to keep steady-state tick() allocation-free
 	std::vector<uint32_t> prev_animated_handles_;
 	std::vector<uint32_t> curr_animated_handles_;
 	std::vector<ReadyActionStep> ready_steps_scratch_;
+	std::vector<ReadyActionStep> finished_ready_scratch_;
 	std::vector<TriggerSpawnRequest> spawns_scratch_;
 	std::vector<TriggerSpawnRequest> next_spawns_scratch_;
 	std::vector<EvaluatedProp> evaluated_props_scratch_;
 	std::vector<uint64_t> finished_ids_scratch_;
+	std::vector<std::pair<uint64_t, bool>> finished_entries_scratch_;
 	std::vector<uint64_t> stop_ids_scratch_;
 
 	AnimatorEventCallbacks callbacks_{};
 
 	std::optional<std::string_view> find_clip_name_by_id(uint64_t instance_id) const noexcept;
+	uint64_t find_latest_active_instance_id(std::string_view clip_name) const noexcept;
 	const ClipDef *find_clip_def(std::string_view clip_name) const noexcept;
 
-	void execute_action_step(const ActionStepDef &step, double residual_time);
+	bool is_queue_busy(std::string_view queue) const noexcept;
+	void interrupt_queue(std::string_view queue);
+	void enqueue_action(std::string_view queue, const ActionDef *action);
+	void drain_ready_queued_actions();
+
+	bool evaluate_condition(const ConditionDef &cond) const noexcept;
+	void execute_step_list(const std::vector<ActionStepDef> &steps, double residual_time,
+			       std::string_view active_queue);
+	void execute_action_step(const ActionStepDef &step, double residual_time, std::string_view active_queue);
 	void stop_instance_recursive(uint64_t instance_id);
 	bool are_linked_children_finished(const ClipInstance &inst,
 					  const std::vector<uint64_t> &finishing_ids) const noexcept;

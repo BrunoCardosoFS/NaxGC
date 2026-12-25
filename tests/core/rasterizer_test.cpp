@@ -235,4 +235,110 @@ TEST_CASE("text_rasterizer_renders_package_font_and_overflow_modes")
 	const naxgc::RasterizedBitmap bmp_clip = txt_rast.rasterize_layer(test_layer);
 	CHECK(!bmp_clip.empty());
 	CHECK(count_non_transparent_pixels(bmp_clip) > 50);
+
+	// 5. Test TextOverflow::ScaleX and GPU width clamping in Scene::evaluate_transforms()
+	test_layer.overflow = naxgc::TextOverflow::ScaleX;
+	const naxgc::RasterizedBitmap bmp_scalex_long = txt_rast.rasterize_layer(test_layer);
+	CHECK(!bmp_scalex_long.empty());
+	CHECK(bmp_scalex_long.content_width == doctest::Approx(220.0));
+
+	test_layer.props.text.set_base("Oi");
+	const naxgc::RasterizedBitmap bmp_scalex_short = txt_rast.rasterize_layer(test_layer);
+	CHECK(!bmp_scalex_short.empty());
+	CHECK(bmp_scalex_short.content_width > 0.0);
+	CHECK(bmp_scalex_short.content_width < 220.0);
+
+	// Simulate scale = 1.18 on an overflowing vs short ScaleX layer
+	REQUIRE(scene.set_property_base("layers.linha1texto.scale", 1.18).is_ok());
+	naxgc::SceneLayer *mut_l1 = scene.find_layer("linha1texto");
+	REQUIRE(mut_l1 != nullptr);
+	mut_l1->overflow = naxgc::TextOverflow::ScaleX;
+	mut_l1->rest_bbox = naxgc::Rect2D{0.0, 0.0, 1000.0, 80.0};
+	scene.set_layer_measured_text_width(mut_l1->index, 1000.0);
+	scene.evaluate_transforms();
+	CHECK(mut_l1->local_matrix.a == doctest::Approx(1.0));
+	CHECK(mut_l1->local_matrix.d == doctest::Approx(1.18));
+
+	scene.set_layer_measured_text_width(mut_l1->index, 400.0);
+	scene.evaluate_transforms();
+	CHECK(mut_l1->local_matrix.a == doctest::Approx(1.18));
+	CHECK(mut_l1->local_matrix.d == doctest::Approx(1.18));
+}
+
+TEST_CASE("template_news_display_none_masks_rasterize_without_implicit_background")
+{
+	const std::filesystem::path news_dir = source_root() / "template_news";
+	const naxgc::TemplateLoadResult res = naxgc::load_template_package(news_dir);
+	REQUIRE(res.is_ok());
+	REQUIRE(res.loaded.has_value());
+
+	naxgc::Scene scene = naxgc::Scene::from_template(*res.loaded, false);
+	const naxgc::SvgRasterizer svg_rast(*res.loaded);
+	svg_rast.populate_scene_rest_bboxes(scene);
+
+	CHECK_FALSE(svg_rast.has_implicit_background());
+
+	for (const char *mask_name :
+	     {"gc_borda_mask", "gc_mask", "relogio_borda_mask", "relogio_mask", "logo_tag_mask"}) {
+		const naxgc::SceneLayer *mask_layer = scene.find_layer(mask_name);
+		REQUIRE(mask_layer != nullptr);
+		CHECK(!mask_layer->rest_bbox.is_empty());
+		const naxgc::RasterizedBitmap bmp = svg_rast.rasterize_layer(*mask_layer);
+		CHECK(!bmp.empty());
+		CHECK(count_non_transparent_pixels(bmp) > 100);
+	}
+}
+
+TEST_CASE("template_news_text_lines_fit_rects_and_line1_uppercase")
+{
+	const std::filesystem::path news_dir = source_root() / "template_news";
+	const naxgc::TemplateLoadResult res = naxgc::load_template_package(news_dir);
+	REQUIRE(res.is_ok());
+	REQUIRE(res.loaded.has_value());
+
+	naxgc::Scene scene = naxgc::Scene::from_template(*res.loaded, false);
+	const naxgc::SvgRasterizer svg_rast(*res.loaded);
+	svg_rast.populate_scene_rest_bboxes(scene);
+	const naxgc::TextRasterizer txt_rast(*res.loaded);
+
+	auto row_has_opaque_pixels = [](const naxgc::RasterizedBitmap &bmp, uint32_t y) {
+		const std::size_t row_offset = static_cast<std::size_t>(y) * bmp.width * 4u;
+		for (uint32_t x = 0; x < bmp.width; ++x) {
+			if (bmp.bgra_premultiplied[row_offset + x * 4u + 3u] > 0) {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	const naxgc::SceneLayer *l1 = scene.find_layer("gc_linha1");
+	const naxgc::SceneLayer *l2 = scene.find_layer("gc_linha2");
+	REQUIRE(l1 != nullptr);
+	REQUIRE(l2 != nullptr);
+	CHECK(l1->rest_bbox.y == doctest::Approx(929.23843).epsilon(1e-2));
+	CHECK(l1->rest_bbox.height == doctest::Approx(48.0).epsilon(1e-2));
+	CHECK(l1->uppercase == true);
+	CHECK(l2->rest_bbox.y == doctest::Approx(990.76157).epsilon(1e-2));
+	CHECK(l2->rest_bbox.height == doctest::Approx(30.0).epsilon(1e-2));
+
+	// Uppercase transform produces identical pixels for lowercase and uppercase input without clipping
+	REQUIRE(scene.set_property_base("layers.gc_linha1.text", std::string("manchete ação")).is_ok());
+	const naxgc::RasterizedBitmap bmp_lower = txt_rast.rasterize_layer(*scene.find_layer("gc_linha1"));
+	REQUIRE(!bmp_lower.empty());
+	CHECK(bmp_lower.height == 57); // 48px * 1.18 auto rasterScale
+	CHECK(count_non_transparent_pixels(bmp_lower) > 100);
+	CHECK_FALSE(row_has_opaque_pixels(bmp_lower, 0));
+
+	REQUIRE(scene.set_property_base("layers.gc_linha1.text", std::string("MANCHETE AÇÃO")).is_ok());
+	const naxgc::RasterizedBitmap bmp_upper = txt_rast.rasterize_layer(*scene.find_layer("gc_linha1"));
+	REQUIRE(bmp_upper.bgra_premultiplied.size() == bmp_lower.bgra_premultiplied.size());
+	CHECK(bmp_upper.bgra_premultiplied == bmp_lower.bgra_premultiplied);
+
+	// Line 2 fits inside 30px height with accents and descenders without top clipping
+	REQUIRE(scene.set_property_base("layers.gc_linha2.text", std::string("Edição especial gpqy")).is_ok());
+	const naxgc::RasterizedBitmap bmp_l2 = txt_rast.rasterize_layer(*scene.find_layer("gc_linha2"));
+	REQUIRE(!bmp_l2.empty());
+	CHECK(bmp_l2.height == 30);
+	CHECK(count_non_transparent_pixels(bmp_l2) > 50);
+	CHECK_FALSE(row_has_opaque_pixels(bmp_l2, 0));
 }

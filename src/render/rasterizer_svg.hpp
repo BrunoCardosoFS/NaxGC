@@ -45,6 +45,7 @@ struct RasterizedBitmap {
 	uint32_t width{0};
 	uint32_t height{0};
 	Rect2D canvas_rect{};
+	double content_width{0.0};
 
 	bool empty() const noexcept { return width == 0 || height == 0 || bgra_premultiplied.empty(); }
 };

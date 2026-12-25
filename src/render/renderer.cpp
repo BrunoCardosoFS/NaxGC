@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "render/renderer.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -240,6 +241,7 @@ void mat2d_to_obs_matrix4(const Mat2D &mat, struct matrix4 &out) noexcept
 
 Renderer::~Renderer()
 {
+	debug_overlay_.clear();
 	texture_cache_.clear();
 	texrender_pool_.clear();
 	if (layer_effect_ != nullptr || mask_effect_ != nullptr) {
@@ -284,6 +286,7 @@ void Renderer::set_template(std::shared_ptr<const LoadedTemplate> tpl, Scene &sc
 	text_rasterizer_ = TextRasterizer::from_cached_aliases(*active_template_);
 	last_font_registry_generation_ = TextRasterizer::font_registry_generation();
 	texture_cache_.reset(scene.layers().size());
+	debug_overlay_.invalidate_template();
 
 	// Track which layers can have dynamic content mutations (Text, Image, or SVG targeted by controls/clips/states)
 	layer_has_dynamic_content_.assign(scene.layers().size(), false);
@@ -305,7 +308,9 @@ void Renderer::clear()
 	text_rasterizer_ = TextRasterizer{};
 	texture_cache_.clear();
 	texrender_pool_.clear();
+	debug_overlay_.clear();
 	layer_has_dynamic_content_.clear();
+	last_frame_reraster_count_ = 0;
 	implicit_bg_dirty_ = false;
 	last_font_registry_generation_ = 0;
 	last_canvas_scale_x_ = 1.0;
@@ -368,11 +373,12 @@ bool Renderer::ensure_mask_effect_in_graphics()
 	       tech_mask_inverse_ != nullptr && tech_mask_inverse_srgb_ != nullptr;
 }
 
-void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_width, uint32_t output_height,
-					       std::size_t max_layers_per_frame)
+std::size_t Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_width, uint32_t output_height,
+						      std::size_t max_layers_per_frame, bool measure_reraster_time)
 {
+	last_frame_reraster_count_ = 0;
 	if (!active_template_) {
-		return;
+		return 0;
 	}
 
 	const uint64_t cur_font_gen = TextRasterizer::font_registry_generation();
@@ -398,7 +404,7 @@ void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_wid
 	}
 
 	if (!implicit_bg_dirty_ && !scene.any_layer_dirty()) {
-		return;
+		return 0;
 	}
 
 	if (implicit_bg_dirty_) {
@@ -408,9 +414,10 @@ void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_wid
 	}
 
 	if (!scene.any_layer_dirty()) {
-		return;
+		return 0;
 	}
 
+	const bool should_log = measure_reraster_time && static_cast<bool>(reraster_log_cb_);
 	std::size_t rerastered_count = 0;
 	bool any_remaining_dirty = false;
 	for (std::size_t i = 0; i < scene.layers().size(); ++i) {
@@ -423,11 +430,13 @@ void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_wid
 			break;
 		}
 
+		const auto t0 = should_log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		RasterizedBitmap bmp;
 		if (layer.type == LayerType::Svg) {
 			bmp = svg_rasterizer_.rasterize_layer(layer, scale_x, scale_y);
 		} else if (layer.type == LayerType::Text) {
 			bmp = text_rasterizer_.rasterize_layer(layer, scale_x, scale_y);
+			scene.set_layer_measured_text_width(i, bmp.content_width);
 		}
 
 		const bool is_dyn = (i < layer_has_dynamic_content_.size()) && layer_has_dynamic_content_[i];
@@ -438,11 +447,19 @@ void Renderer::update_dirty_layers_in_graphics(Scene &scene, uint32_t output_wid
 		}
 		layer.content_dirty = false;
 		++rerastered_count;
+
+		if (should_log) {
+			const auto t1 = std::chrono::steady_clock::now();
+			const double elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+			reraster_log_cb_(layer, bmp.width, bmp.height, elapsed_ms);
+		}
 	}
 
 	if (!any_remaining_dirty) {
 		scene.clear_any_layer_dirty();
 	}
+	last_frame_reraster_count_ = rerastered_count;
+	return rerastered_count;
 }
 
 void Renderer::draw_slot_with_matrix(const LayerTextureSlot &slot, const Mat2D &canvas_to_output,
@@ -594,8 +611,9 @@ void Renderer::draw_masked_layer(const Scene &scene, std::size_t layer_index, co
 	gs_matrix_pop();
 }
 
-void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_height)
+void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_height, bool measure_reraster_time)
 {
+	last_frame_reraster_count_ = 0;
 	if (!active_template_ || output_width == 0 || output_height == 0) {
 		return;
 	}
@@ -604,7 +622,8 @@ void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_heigh
 		return;
 	}
 
-	update_dirty_layers_in_graphics(scene, output_width, output_height);
+	update_dirty_layers_in_graphics(scene, output_width, output_height, kDefaultMaxRerastersPerFrame,
+					measure_reraster_time);
 	if (scene.transforms_dirty()) {
 		scene.evaluate_transforms();
 	}
@@ -650,6 +669,37 @@ void Renderer::render(Scene &scene, uint32_t output_width, uint32_t output_heigh
 
 	gs_blend_state_pop();
 	gs_enable_framebuffer_srgb(prev_srgb);
+}
+
+void Renderer::render_debug_overlay(const Scene &scene, const DebugFrameMetrics &metrics, uint32_t output_width,
+				    uint32_t output_height)
+{
+	if (!active_template_ || output_width == 0 || output_height == 0) {
+		return;
+	}
+	if (!ensure_effect_in_graphics()) {
+		return;
+	}
+
+	const double cw = static_cast<double>(std::max(1u, scene.canvas().width));
+	const double ch = static_cast<double>(std::max(1u, scene.canvas().height));
+	const Mat2D canvas_to_output =
+		Mat2D::scale(static_cast<double>(output_width) / cw, static_cast<double>(output_height) / ch);
+
+	const bool linear_srgb = gs_get_linear_srgb();
+	const bool prev_srgb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(linear_srgb);
+
+	gs_technique_t *draw_tech = linear_srgb ? tech_layer_draw_srgb_ : tech_layer_draw_;
+	debug_overlay_.render_in_graphics(scene, metrics, canvas_to_output, output_width, output_height, layer_effect_,
+					  image_param_, opacity_param_, draw_tech, linear_srgb);
+
+	gs_enable_framebuffer_srgb(prev_srgb);
+}
+
+void Renderer::release_debug_overlay_in_graphics() noexcept
+{
+	debug_overlay_.clear_in_graphics();
 }
 
 } // namespace naxgc

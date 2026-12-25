@@ -70,6 +70,64 @@ bool is_blocked_external_href(std::string_view href)
 	return true;
 }
 
+bool iequals_ascii(std::string_view a, std::string_view b) noexcept
+{
+	if (a.size() != b.size()) {
+		return false;
+	}
+	for (std::size_t i = 0; i < a.size(); ++i) {
+		const char ca = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] + ('a' - 'A')) : a[i];
+		const char cb = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] + ('a' - 'A')) : b[i];
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return true;
+}
+
+std::string_view trim_ascii(std::string_view sv) noexcept
+{
+	while (!sv.empty() && is_xml_space(sv.front())) {
+		sv.remove_prefix(1);
+	}
+	while (!sv.empty() && is_xml_space(sv.back())) {
+		sv.remove_suffix(1);
+	}
+	return sv;
+}
+
+std::string replace_display_none_in_style(std::string_view style)
+{
+	std::string result;
+	result.reserve(style.size() + 8);
+	bool first = true;
+	while (!style.empty()) {
+		const std::size_t semi = style.find(';');
+		const std::string_view decl = (semi == std::string_view::npos) ? style : style.substr(0, semi);
+		const std::size_t colon = decl.find(':');
+		if (!first) {
+			result.push_back(';');
+		}
+		first = false;
+		if (colon != std::string_view::npos) {
+			const std::string_view prop = trim_ascii(decl.substr(0, colon));
+			const std::string_view val = trim_ascii(decl.substr(colon + 1));
+			if (iequals_ascii(prop, "display") && iequals_ascii(val, "none")) {
+				result.append("display:inline");
+			} else {
+				result.append(decl);
+			}
+		} else {
+			result.append(decl);
+		}
+		if (semi == std::string_view::npos) {
+			break;
+		}
+		style.remove_prefix(semi + 1);
+	}
+	return result;
+}
+
 std::string format_rgb_hex(const Color &c)
 {
 	char buf[8];
@@ -319,36 +377,60 @@ std::string rewrite_svg_document(std::string_view svg_content, const SvgFilterOp
 
 		if (hide_element) {
 			set_or_replace_attr("display", "none");
-		} else if (opts.force_fill_ids != nullptr && !elem_id.empty() &&
-			   opts.force_fill_ids->count(elem_id) > 0) {
-			set_or_replace_attr("fill", "#ffffff");
-		} else if (in_target && !hide_element && is_visual_shape_tag(local_tag)) {
-			const bool apply_fill = opts.fill_override.has_value() &&
-						(is_target_self || orig_fill != "none");
-			if (apply_fill) {
-				set_or_replace_attr("fill", format_rgb_hex(*opts.fill_override));
-				if (opts.fill_override->a < 255) {
-					set_or_replace_attr(
-						"fill-opacity",
-						format_number(static_cast<double>(opts.fill_override->a) / 255.0));
+		} else {
+			const bool force_visible = !opts.implicit_background_mode &&
+						   (is_target_self || is_target_ancestor ||
+						    (!elem_id.empty() && opts.declared_layer_ids != nullptr &&
+						     opts.declared_layer_ids->count(elem_id) > 0));
+			if (force_visible) {
+				attrs.erase(std::remove_if(attrs.begin(), attrs.end(),
+							   [](const ParsedAttr &a) {
+								   return a.name == "display" &&
+									  iequals_ascii(trim_ascii(a.value), "none");
+							   }),
+					    attrs.end());
+				for (auto &a : attrs) {
+					if (a.name == "style") {
+						a.value = replace_display_none_in_style(a.value);
+					}
 				}
 			}
 
-			const bool apply_stroke = opts.stroke_override.has_value() &&
-						  (is_target_self || (!orig_stroke.empty() && orig_stroke != "none"));
-			if (apply_stroke) {
-				set_or_replace_attr("stroke", format_rgb_hex(*opts.stroke_override));
-				if (opts.stroke_override->a < 255) {
-					set_or_replace_attr(
-						"stroke-opacity",
-						format_number(static_cast<double>(opts.stroke_override->a) / 255.0));
+			if (opts.force_fill_ids != nullptr && !elem_id.empty() &&
+			    opts.force_fill_ids->count(elem_id) > 0) {
+				set_or_replace_attr("fill", "#ffffff");
+			} else if (in_target && is_visual_shape_tag(local_tag)) {
+				const bool apply_fill = opts.fill_override.has_value() &&
+							(is_target_self || orig_fill != "none");
+				if (apply_fill) {
+					set_or_replace_attr("fill", format_rgb_hex(*opts.fill_override));
+					if (opts.fill_override->a < 255) {
+						set_or_replace_attr(
+							"fill-opacity",
+							format_number(static_cast<double>(opts.fill_override->a) /
+								      255.0));
+					}
 				}
-			}
 
-			const bool apply_sw = opts.stroke_width_override.has_value() &&
-					      (is_target_self || (!orig_stroke.empty() && orig_stroke != "none"));
-			if (apply_sw) {
-				set_or_replace_attr("stroke-width", format_number(*opts.stroke_width_override));
+				const bool apply_stroke =
+					opts.stroke_override.has_value() &&
+					(is_target_self || (!orig_stroke.empty() && orig_stroke != "none"));
+				if (apply_stroke) {
+					set_or_replace_attr("stroke", format_rgb_hex(*opts.stroke_override));
+					if (opts.stroke_override->a < 255) {
+						set_or_replace_attr(
+							"stroke-opacity",
+							format_number(static_cast<double>(opts.stroke_override->a) /
+								      255.0));
+					}
+				}
+
+				const bool apply_sw =
+					opts.stroke_width_override.has_value() &&
+					(is_target_self || (!orig_stroke.empty() && orig_stroke != "none"));
+				if (apply_sw) {
+					set_or_replace_attr("stroke-width", format_number(*opts.stroke_width_override));
+				}
 			}
 		}
 
@@ -417,6 +499,7 @@ std::shared_ptr<PreparedSvgData> SvgRasterizer::prepare(const LoadedTemplate &tp
 
 	// Probe bounding boxes of all declared layers in canvas coordinates.
 	SvgFilterOptions probe_opts;
+	probe_opts.declared_layer_ids = &data->declared_layer_svg_ids;
 	probe_opts.force_fill_ids = &data->text_or_image_frame_svg_ids;
 	const std::string probe_svg = rewrite_svg_document(data->svg_content, probe_opts);
 

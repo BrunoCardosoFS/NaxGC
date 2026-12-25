@@ -307,7 +307,7 @@ RasterizedBitmap TextRasterizer::rasterize_layer(const SceneLayer &layer, double
 	} else if (layer.overflow == TextOverflow::Wrap) {
 		lines = wrap_text_into_lines(qtext, font, fw, std::max(1, layer.max_lines));
 	} else {
-		// TextOverflow::Clip
+		// TextOverflow::Clip or TextOverflow::ScaleX
 		QString single_line = qtext;
 		single_line.replace(u'\n', u' ');
 		lines.append(single_line);
@@ -350,26 +350,54 @@ RasterizedBitmap TextRasterizer::rasterize_layer(const SceneLayer &layer, double
 		break;
 	}
 
+	double max_measured_width = 0.0;
 	for (int i = 0; i < n_lines; ++i) {
 		const QString &line_str = lines[i];
 		if (line_str.isEmpty()) {
 			continue;
 		}
 		const double adv = fm.horizontalAdvance(line_str);
-		double x = 0.0;
-		switch (layer.align) {
-		case TextAlign::Left:
-			x = 0.0;
-			break;
-		case TextAlign::Center:
-			x = (fw - adv) * 0.5;
-			break;
-		case TextAlign::Right:
-			x = fw - adv;
-			break;
-		}
 		const double y = first_baseline_y + static_cast<double>(i) * line_step;
-		painter.drawText(QPointF(x, y), line_str);
+		if (layer.overflow == TextOverflow::ScaleX && adv > fw && adv > 0.0) {
+			max_measured_width = fw;
+			const double fit_sx = fw / adv;
+			double anchor_x = 0.0;
+			double draw_x = 0.0;
+			switch (layer.align) {
+			case TextAlign::Left:
+				anchor_x = 0.0;
+				draw_x = 0.0;
+				break;
+			case TextAlign::Center:
+				anchor_x = fw * 0.5;
+				draw_x = -adv * 0.5;
+				break;
+			case TextAlign::Right:
+				anchor_x = fw;
+				draw_x = -adv;
+				break;
+			}
+			painter.save();
+			painter.translate(anchor_x, 0.0);
+			painter.scale(fit_sx, 1.0);
+			painter.drawText(QPointF(draw_x, y), line_str);
+			painter.restore();
+		} else {
+			max_measured_width = std::max(max_measured_width, std::min(adv, fw));
+			double x = 0.0;
+			switch (layer.align) {
+			case TextAlign::Left:
+				x = 0.0;
+				break;
+			case TextAlign::Center:
+				x = (fw - adv) * 0.5;
+				break;
+			case TextAlign::Right:
+				x = fw - adv;
+				break;
+			}
+			painter.drawText(QPointF(x, y), line_str);
+		}
 	}
 
 	painter.end();
@@ -387,6 +415,7 @@ RasterizedBitmap TextRasterizer::rasterize_layer(const SceneLayer &layer, double
 	}
 	out.width = bmp_w;
 	out.height = bmp_h;
+	out.content_width = max_measured_width;
 	return out;
 }
 

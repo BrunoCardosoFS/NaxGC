@@ -147,4 +147,15 @@ const LayerTextureSlot *TextureCache::get(std::size_t layer_index) const noexcep
 	return &slots_[layer_index];
 }
 
+std::size_t TextureCache::active_texture_count() const noexcept
+{
+	std::size_t count = (implicit_background_.texture != nullptr) ? 1u : 0u;
+	for (const auto &slot : slots_) {
+		if (slot.texture != nullptr) {
+			++count;
+		}
+	}
+	return count;
+}
+
 } // namespace naxgc

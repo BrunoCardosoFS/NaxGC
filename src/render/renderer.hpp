@@ -20,12 +20,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 #include <graphics/graphics.h>
 
 #include "core/manifest/manifest_validator.hpp"
 #include "core/scene/scene.hpp"
+#include "render/debug_overlay.hpp"
 #include "render/rasterizer_svg.hpp"
 #include "render/rasterizer_text.hpp"
 #include "render/texrender_pool.hpp"
@@ -37,11 +39,16 @@ constexpr std::size_t kDefaultMaxRerastersPerFrame = 64;
 
 class Renderer {
 public:
+	using RerasterLogCallback =
+		std::function<void(const SceneLayer &layer, uint32_t tex_width, uint32_t tex_height, double elapsed_ms)>;
+
 	Renderer() = default;
 	~Renderer();
 
 	Renderer(const Renderer &) = delete;
 	Renderer &operator=(const Renderer &) = delete;
+
+	void set_reraster_log_callback(RerasterLogCallback cb) { reraster_log_cb_ = std::move(cb); }
 
 	/**
 	 * Configures the renderer for a validated template, initializing SvgRasterizer and
@@ -60,17 +67,33 @@ public:
 
 	/**
 	 * Re-rasterizes any layers marked `content_dirty` (up to `max_layers_per_frame`)
-	 * and uploads their updated bitmaps to `TextureCache`.
+	 * and uploads their updated bitmaps to `TextureCache`. Returns the number of layers updated.
 	 * Must be called inside the OBS graphics context (`video_render` or `obs_enter_graphics`).
 	 */
-	void update_dirty_layers_in_graphics(Scene &scene, uint32_t output_width, uint32_t output_height,
-					     std::size_t max_layers_per_frame = kDefaultMaxRerastersPerFrame);
+	std::size_t update_dirty_layers_in_graphics(Scene &scene, uint32_t output_width, uint32_t output_height,
+						    std::size_t max_layers_per_frame = kDefaultMaxRerastersPerFrame,
+						    bool measure_reraster_time = false);
 
 	/**
 	 * Draws all visible non-mask layers in SVG z-order using GPU matrices and premultiplied alpha blending.
 	 * Must be called inside `video_render`.
 	 */
-	void render(Scene &scene, uint32_t output_width, uint32_t output_height);
+	void render(Scene &scene, uint32_t output_width, uint32_t output_height, bool measure_reraster_time = false);
+
+	/**
+	 * Draws bounding boxes, pivots, layer IDs, and performance HUD over the rendered scene.
+	 * Must be called inside `video_render`.
+	 */
+	void render_debug_overlay(const Scene &scene, const DebugFrameMetrics &metrics, uint32_t output_width,
+				  uint32_t output_height);
+
+	/**
+	 * Releases GPU resources owned by the debug overlay. Must be called inside the graphics context.
+	 */
+	void release_debug_overlay_in_graphics() noexcept;
+
+	std::size_t last_frame_reraster_count() const noexcept { return last_frame_reraster_count_; }
+	std::size_t active_texture_count() const noexcept { return texture_cache_.active_texture_count(); }
 
 private:
 	bool ensure_effect_in_graphics();
@@ -85,7 +108,10 @@ private:
 	TextRasterizer text_rasterizer_;
 	TextureCache texture_cache_;
 	TexrenderPool texrender_pool_;
+	DebugOverlay debug_overlay_;
+	RerasterLogCallback reraster_log_cb_;
 	std::vector<bool> layer_has_dynamic_content_;
+	std::size_t last_frame_reraster_count_{0};
 
 	bool implicit_bg_dirty_{false};
 	uint64_t last_font_registry_generation_{0};

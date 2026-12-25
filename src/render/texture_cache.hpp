@@ -75,6 +75,7 @@ public:
 	const LayerTextureSlot &implicit_background() const noexcept { return implicit_background_; }
 
 	std::size_t size() const noexcept { return slots_.size(); }
+	std::size_t active_texture_count() const noexcept;
 
 private:
 	static void upload_to_slot_in_graphics(LayerTextureSlot &slot, const RasterizedBitmap &bmp, bool dynamic);

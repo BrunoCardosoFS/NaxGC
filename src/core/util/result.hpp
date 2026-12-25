@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #pragma once
 
 #include <cassert>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -35,13 +36,24 @@ struct Diagnostic {
 	std::string code;
 	std::string json_path;
 	std::string message;
+	std::optional<int> line{};
+	std::optional<int> column{};
 
 	std::string format() const
 	{
-		if (json_path.empty()) {
-			return code + ": " + message;
+		std::string out = code;
+		if (line.has_value()) {
+			out += " (line " + std::to_string(*line);
+			if (column.has_value()) {
+				out += ", col " + std::to_string(*column);
+			}
+			out += ")";
 		}
-		return code + " " + json_path + ": " + message;
+		if (!json_path.empty()) {
+			out += " " + json_path;
+		}
+		out += ": " + message;
+		return out;
 	}
 };
 

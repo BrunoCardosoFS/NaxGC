@@ -1,5 +1,5 @@
 /*
-NaxGC
+NaxTV
 Copyright (C) 2026 Bruno Cardoso <brunocardosofs@gmail.com>
 
 This program is free software; you can redistribute it and/or modify

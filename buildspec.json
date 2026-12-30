@@ -33,18 +33,18 @@
     },
     "platformConfig": {
         "macos": {
-            "bundleId": "com.brunocardosofs.naxgc"
+            "bundleId": "com.brunocardosofs.naxtv"
         }
     },
     "uuids": {
-        "macosPackage": "18792e46-1b60-4e91-9d0d-029ad493dbaa",
-        "macosInstaller": "6b5c6bce-5bc6-44fd-8e21-d412be0a7a75",
-        "windowsApp": "74e3543d-a964-41b5-ad84-f5d68027ecdb"
+        "macosPackage": "965a567b-2641-4e65-ab3e-f66c4e0de81b",
+        "macosInstaller": "e25661da-dbad-48f5-8d86-81c4e8f4732f",
+        "windowsApp": "c3f5af76-ce60-4c25-9a01-d0e8fe333245"
     },
-    "name": "naxgc",
-    "displayName": "NaxGC",
+    "name": "naxtv",
+    "displayName": "NaxTV",
     "version": "0.1.0",
     "author": "Bruno Cardoso",
-    "website": "https://github.com/BrunoCardosoFS/NaxGC",
+    "website": "https://github.com/BrunoCardosoFS/NaxTV",
     "email": "brunocardosofs@gmail.com"
 }

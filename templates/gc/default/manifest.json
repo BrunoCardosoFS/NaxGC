@@ -1,0 +1,1582 @@
+{
+  "$schema": "../../../schemas/gc/manifest.schema.json",
+  "schema": 1,
+  "meta": {
+    "id": "naxtv.gc.default.broadcast",
+    "name": "NaxTV Broadcast",
+    "version": "0.2.0",
+    "author": "NaxTV",
+    "description": "Template de referência NaxTV Broadcast: marca de canto OFF/ON com tag AO VIVO pulsante, relógio nativo (HH:mm) e GC com abertura em dois estágios, múltiplos slots buffered e temas.",
+    "requires": {
+      "naxtv": ">=0.1.0"
+    }
+  },
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60
+  },
+  "svg": "layout.svg",
+  "initialState": "offair",
+  "fonts": [
+    {
+      "family": "Inter",
+      "file": "fonts/Inter.ttf"
+    }
+  ],
+  "vars": {
+    "gc_state": "closed",
+    "active_slot": 1
+  },
+  "layers": {
+    "gc_borda": {
+      "type": "svg",
+      "id": "gc_borda",
+      "mask": "gc_borda_mask",
+      "maskMode": "alpha"
+    },
+    "gc_bg": {
+      "type": "svg",
+      "id": "gc_bg",
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_divisao": {
+      "type": "svg",
+      "id": "gc_divisao",
+      "origin": [
+        0.5,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_logo": {
+      "type": "svg",
+      "id": "gc_logo",
+      "origin": [
+        0.5,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_linha1": {
+      "type": "text",
+      "id": "txt_gc_linha1",
+      "text": "",
+      "font": "Inter",
+      "weight": 700,
+      "size": 40,
+      "uppercase": true,
+      "color": "#f8fafc",
+      "align": "left",
+      "valign": "middle",
+      "overflow": "scaleX",
+      "origin": [
+        0,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "gc_linha2": {
+      "type": "text",
+      "id": "txt_gc_linha2",
+      "text": "",
+      "font": "Inter",
+      "weight": 500,
+      "size": 27,
+      "color": "#cbd5e1",
+      "align": "left",
+      "valign": "middle",
+      "overflow": "scaleX",
+      "origin": [
+        0,
+        0.5
+      ],
+      "mask": "gc_mask",
+      "maskMode": "alpha"
+    },
+    "bug_live": {
+      "type": "svg",
+      "id": "bug_live",
+      "mask": "bug_live_mask",
+      "maskMode": "alpha"
+    },
+    "bug_live_dot": {
+      "type": "svg",
+      "id": "bug_live_dot",
+      "origin": [
+        0.5,
+        0.5
+      ],
+      "mask": "bug_live_mask",
+      "maskMode": "alpha"
+    },
+    "bug_live_txt": {
+      "type": "text",
+      "id": "txt_bug_live",
+      "text": "AO VIVO",
+      "font": "Inter",
+      "weight": 700,
+      "size": 15,
+      "color": "#ffffff",
+      "align": "center",
+      "valign": "middle",
+      "letterSpacing": 1.4,
+      "mask": "bug_live_mask",
+      "maskMode": "alpha"
+    },
+    "bug_off": {
+      "type": "svg",
+      "id": "bug_off"
+    },
+    "bug_on": {
+      "type": "svg",
+      "id": "bug_on"
+    },
+    "relogio_borda": {
+      "type": "svg",
+      "id": "relogio_borda",
+      "mask": "relogio_borda_mask",
+      "maskMode": "alpha"
+    },
+    "relogio_bg": {
+      "type": "svg",
+      "id": "relogio_bg",
+      "mask": "relogio_mask",
+      "maskMode": "alpha"
+    },
+    "relogio_txt": {
+      "type": "text",
+      "id": "txt_relogio",
+      "clock": {
+        "format": "HH:mm:ss"
+      },
+      "font": "Inter",
+      "weight": 600,
+      "size": 26,
+      "color": "#f8fafc",
+      "align": "center",
+      "valign": "middle",
+      "overflow": "scaleX",
+      "mask": "relogio_mask",
+      "maskMode": "alpha"
+    },
+    "gc_borda_mask": {
+      "type": "svg",
+      "id": "gc_borda_mask",
+      "role": "mask",
+      "origin": [
+        0,
+        0
+      ]
+    },
+    "gc_mask": {
+      "type": "svg",
+      "id": "gc_mask",
+      "role": "mask",
+      "origin": [
+        0,
+        0
+      ]
+    },
+    "relogio_borda_mask": {
+      "type": "svg",
+      "id": "relogio_borda_mask",
+      "role": "mask",
+      "origin": [
+        1,
+        0
+      ]
+    },
+    "relogio_mask": {
+      "type": "svg",
+      "id": "relogio_mask",
+      "role": "mask",
+      "origin": [
+        1,
+        0
+      ]
+    },
+    "bug_live_mask": {
+      "type": "svg",
+      "id": "bug_live_mask",
+      "role": "mask",
+      "origin": [
+        0,
+        0
+      ]
+    }
+  },
+  "states": {
+    "offair": {
+      "vars.gc_state": "closed",
+      "vars.active_slot": 1,
+      "layers.bug_off.opacity": 1,
+      "layers.bug_on.opacity": 0,
+      "layers.bug_live.opacity": 0,
+      "layers.bug_live.y": -36,
+      "layers.gc_borda_mask.scaleX": 0,
+      "layers.gc_mask.scaleX": 0,
+      "layers.gc_logo.opacity": 0,
+      "layers.gc_logo.y": 28,
+      "layers.gc_divisao.opacity": 0,
+      "layers.gc_divisao.y": 20,
+      "layers.gc_linha1.opacity": 0,
+      "layers.gc_linha2.opacity": 0,
+      "layers.relogio_borda_mask.scaleX": 0,
+      "layers.relogio_mask.scaleX": 0,
+      "layers.relogio_txt.opacity": 0
+    },
+    "tema_ciano": {
+      "layers.gc_borda.fill": "#00c2a8",
+      "layers.relogio_borda.fill": "#00c2a8",
+      "layers.gc_bg.fill": "#0f172a",
+      "layers.relogio_bg.fill": "#0f172a",
+      "layers.gc_divisao.stroke": "#00c2a8"
+    },
+    "tema_plantao": {
+      "layers.gc_borda.fill": "#e11d48",
+      "layers.relogio_borda.fill": "#e11d48",
+      "layers.gc_bg.fill": "#180b12",
+      "layers.relogio_bg.fill": "#180b12",
+      "layers.gc_divisao.stroke": "#e11d48"
+    },
+    "tema_ambar": {
+      "layers.gc_borda.fill": "#f59e0b",
+      "layers.relogio_borda.fill": "#f59e0b",
+      "layers.gc_bg.fill": "#17130a",
+      "layers.relogio_bg.fill": "#17130a",
+      "layers.gc_divisao.stroke": "#f59e0b"
+    }
+  },
+  "panel": {
+    "title": "NaxTV Broadcast",
+    "sections": [
+      {
+        "title": "Marca & Relógio",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "logo_aovivo",
+            "label": "Marca AO VIVO",
+            "type": "toggle",
+            "default": false,
+            "persist": false,
+            "onAction": "bug.live",
+            "offAction": "bug.off",
+            "hotkey": "NaxTV GC: Marca AO VIVO"
+          },
+          {
+            "key": "relogio",
+            "label": "Relógio",
+            "type": "toggle",
+            "default": false,
+            "persist": false,
+            "onAction": "relogio.show",
+            "offAction": "relogio.hide",
+            "hotkey": "NaxTV GC: Relógio"
+          }
+        ]
+      },
+      {
+        "title": "GC: Exibição",
+        "columns": 2,
+        "controls": [
+          {
+            "type": "button",
+            "label": "Mostrar Marca",
+            "action": "gc.show_logo",
+            "hotkey": "NaxTV GC: Mostrar Marca"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Tudo",
+            "action": "gc.hide_all",
+            "style": "danger",
+            "hotkey": "NaxTV GC: Fechar Tudo"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 1",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "gc1_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc1_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_1",
+            "style": "primary",
+            "hotkey": "NaxTV GC: Entrar Texto 1"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text",
+            "hotkey": "NaxTV GC: Fechar Texto"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 2",
+        "columns": 2,
+        "controls": [
+          {
+            "key": "gc2_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc2_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_2",
+            "style": "primary",
+            "hotkey": "NaxTV GC: Entrar Texto 2"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text"
+          }
+        ]
+      },
+      {
+        "title": "GC: Texto 3",
+        "columns": 2,
+        "collapsed": true,
+        "controls": [
+          {
+            "key": "gc3_linha1",
+            "label": "Linha 1",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha1.text",
+            "default": "",
+            "placeholder": "Título principal",
+            "maxLength": 140
+          },
+          {
+            "key": "gc3_linha2",
+            "label": "Linha 2",
+            "type": "text",
+            "buffered": true,
+            "fullRow": true,
+            "bind": "layers.gc_linha2.text",
+            "default": "",
+            "placeholder": "Subtítulo / crédito",
+            "maxLength": 160
+          },
+          {
+            "type": "button",
+            "label": "Entrar Texto",
+            "action": "gc.show_text_3",
+            "style": "primary",
+            "hotkey": "NaxTV GC: Entrar Texto 3"
+          },
+          {
+            "type": "button",
+            "label": "Fechar Texto",
+            "action": "gc.hide_text"
+          }
+        ]
+      },
+      {
+        "title": "Aparência",
+        "collapsed": true,
+        "controls": [
+          {
+            "key": "tema",
+            "label": "Tema",
+            "type": "dropdown",
+            "default": "tema_ciano",
+            "options": [
+              {
+                "label": "Ciano Estúdio",
+                "apply": "tema_ciano"
+              },
+              {
+                "label": "Plantão Carmesim",
+                "apply": "tema_plantao"
+              },
+              {
+                "label": "Âmbar Especial",
+                "apply": "tema_ambar"
+              }
+            ]
+          },
+          {
+            "key": "cor_destaque",
+            "label": "Cor de destaque",
+            "type": "color",
+            "default": "#00c2a8",
+            "bind": [
+              "layers.gc_borda.fill",
+              "layers.relogio_borda.fill"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "animations": {
+    "bug.in": {
+      "tracks": [
+        {
+          "layer": "bug_on",
+          "prop": "opacity",
+          "to": 1,
+          "dur": 0.35,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "bug_off",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.20,
+          "dur": 0.15,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "bug_live",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.08,
+          "dur": 0.30,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "bug_live",
+          "prop": "y",
+          "to": 0,
+          "start": 0.08,
+          "dur": 0.36,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "bug.out": {
+      "tracks": [
+        {
+          "layer": "bug_live",
+          "prop": "y",
+          "to": -36,
+          "dur": 0.30,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "bug_live",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.26,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "bug_on",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.06,
+          "dur": 0.30,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "bug_off",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.06,
+          "dur": 0.16,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "loop_vivo": {
+      "loop": true,
+      "duration": 1.8,
+      "tracks": [
+        {
+          "layer": "bug_live_dot",
+          "prop": "opacity",
+          "keys": [
+            [
+              0,
+              1
+            ],
+            [
+              0.9,
+              0.3
+            ],
+            [
+              1.8,
+              1
+            ]
+          ],
+          "ease": "inOutSine"
+        }
+      ]
+    },
+    "relogio.in": {
+      "tracks": [
+        {
+          "layer": "relogio_borda_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.0,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "relogio_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.07,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "relogio_txt",
+          "prop": "y",
+          "from": 18,
+          "to": 0,
+          "start": 0.14,
+          "dur": 0.34,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "relogio_txt",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.14,
+          "dur": 0.30,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "relogio.out": {
+      "tracks": [
+        {
+          "layer": "relogio_txt",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "relogio_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.05,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "relogio_borda_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.12,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.logo.in": {
+      "tracks": [
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 0.14,
+          "start": 0.0,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 0.14,
+          "start": 0.07,
+          "dur": 0.42,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_logo",
+          "prop": "y",
+          "from": 28,
+          "to": 0,
+          "start": 0.10,
+          "dur": 0.40,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_logo",
+          "prop": "opacity",
+          "from": 0.4,
+          "to": 1,
+          "start": 0.10,
+          "dur": 0.40,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.logo.out": {
+      "tracks": [
+        {
+          "layer": "gc_logo",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.24,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.05,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 0,
+          "start": 0.12,
+          "dur": 0.38,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.bar.in": {
+      "tracks": [
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.0,
+          "dur": 0.50,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 1,
+          "start": 0.07,
+          "dur": 0.50,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_divisao",
+          "prop": "y",
+          "from": 20,
+          "to": 0,
+          "start": 0.10,
+          "dur": 0.35,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_divisao",
+          "prop": "opacity",
+          "to": 1,
+          "start": 0.10,
+          "dur": 0.32,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.text.in_both": {
+      "duration": 0.48,
+      "triggers": [
+        {
+          "play": "gc.linha1.enter_big",
+          "at": 0.0,
+          "mode": "linked"
+        },
+        {
+          "play": "gc.linha2.hide",
+          "at": 0.0,
+          "mode": "linked"
+        },
+        {
+          "play": "gc.linha1.settle",
+          "at": 0.36,
+          "mode": "linked"
+        },
+        {
+          "play": "gc.linha2.in",
+          "at": 0.44,
+          "mode": "linked"
+        }
+      ]
+    },
+    "gc.linha1.enter_big": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "scale",
+          "from": 1.15,
+          "to": 1.15,
+          "dur": 0.36
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "y",
+          "from": 54,
+          "to": 22,
+          "dur": 0.36,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.30,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.linha2.hide": {
+      "tracks": [
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.05
+        }
+      ]
+    },
+    "gc.linha1.settle": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "y",
+          "from": 22,
+          "to": 0,
+          "dur": 0.32,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "scale",
+          "from": 1.15,
+          "to": 1.0,
+          "dur": 0.32,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.linha2.in": {
+      "tracks": [
+        {
+          "layer": "gc_linha2",
+          "prop": "y",
+          "from": 26,
+          "to": 0,
+          "dur": 0.34,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.30,
+          "ease": "outCubic"
+        }
+      ]
+    },
+    "gc.text.in_line1_only": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "scale",
+          "from": 1.0,
+          "to": 1.0,
+          "dur": 0.36
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "y",
+          "from": 50,
+          "to": 22,
+          "dur": 0.36,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.30,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "from": 0,
+          "to": 0,
+          "dur": 0.05
+        }
+      ]
+    },
+    "gc.text.in_line2_only": {
+      "tracks": [
+        {
+          "layer": "gc_linha2",
+          "prop": "y",
+          "from": 6,
+          "to": -26,
+          "dur": 0.36,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "from": 0,
+          "to": 1,
+          "dur": 0.30,
+          "ease": "outCubic"
+        },
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "from": 0,
+          "to": 0,
+          "dur": 0.05
+        }
+      ]
+    },
+    "gc.text.out": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_divisao",
+          "prop": "opacity",
+          "to": 0,
+          "start": 0.0,
+          "dur": 0.22,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_mask",
+          "prop": "scaleX",
+          "to": 0.14,
+          "start": 0.05,
+          "dur": 0.45,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_borda_mask",
+          "prop": "scaleX",
+          "to": 0.14,
+          "start": 0.12,
+          "dur": 0.45,
+          "ease": "inOutCubic"
+        }
+      ]
+    },
+    "gc.text.swap_out": {
+      "tracks": [
+        {
+          "layer": "gc_linha1",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.18,
+          "ease": "inOutCubic"
+        },
+        {
+          "layer": "gc_linha2",
+          "prop": "opacity",
+          "to": 0,
+          "dur": 0.18,
+          "ease": "inOutCubic"
+        }
+      ]
+    }
+  },
+  "actions": {
+    "bug.live": {
+      "queue": "bug",
+      "steps": [
+        {
+          "play": "bug.in"
+        },
+        {
+          "play": "loop_vivo"
+        }
+      ]
+    },
+    "bug.off": {
+      "queue": "bug",
+      "steps": [
+        {
+          "stop": "loop_vivo"
+        },
+        {
+          "play": "bug.out"
+        }
+      ]
+    },
+    "relogio.show": {
+      "queue": "relogio",
+      "steps": [
+        {
+          "play": "relogio.in"
+        }
+      ]
+    },
+    "relogio.hide": {
+      "queue": "relogio",
+      "steps": [
+        {
+          "play": "relogio.out"
+        }
+      ]
+    },
+    "gc.play_text_enter": [
+      {
+        "if": {
+          "and": [
+            {
+              "notEmpty": "layers.gc_linha1.text"
+            },
+            {
+              "notEmpty": "layers.gc_linha2.text"
+            }
+          ]
+        },
+        "then": [
+          {
+            "play": "gc.text.in_both"
+          }
+        ],
+        "else": [
+          {
+            "if": {
+              "notEmpty": "layers.gc_linha1.text"
+            },
+            "then": [
+              {
+                "play": "gc.text.in_line1_only"
+              }
+            ],
+            "else": [
+              {
+                "play": "gc.text.in_line2_only"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "gc.commit_active": [
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            1
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc1_linha1",
+              "gc1_linha2"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            2
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc2_linha1",
+              "gc2_linha2"
+            ]
+          }
+        ]
+      },
+      {
+        "if": {
+          "eq": [
+            "vars.active_slot",
+            3
+          ]
+        },
+        "then": [
+          {
+            "commit": [
+              "gc3_linha1",
+              "gc3_linha2"
+            ]
+          }
+        ]
+      }
+    ],
+    "gc.open_text_sequence": [
+      {
+        "setVar": "gc_state",
+        "value": "open"
+      },
+      {
+        "call": "gc.commit_active"
+      },
+      {
+        "play": "gc.bar.in"
+      },
+      {
+        "call": "gc.play_text_enter",
+        "delay": 0.16
+      }
+    ],
+    "gc.show_logo": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "eq": [
+              "vars.gc_state",
+              "closed"
+            ]
+          },
+          "then": [
+            {
+              "setVar": "gc_state",
+              "value": "logo"
+            },
+            {
+              "play": "gc.logo.in"
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_1": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc1_linha1"
+              },
+              {
+                "empty": "controls.gc1_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 1
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 1
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc1_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc1_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 1
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc1_linha1",
+                            "gc1_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_2": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc2_linha1"
+              },
+              {
+                "empty": "controls.gc2_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 2
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 2
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc2_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc2_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 2
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc2_linha1",
+                            "gc2_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.show_text_3": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "and": [
+              {
+                "empty": "controls.gc3_linha1"
+              },
+              {
+                "empty": "controls.gc3_linha2"
+              }
+            ]
+          },
+          "then": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "call": "gc.show_logo"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "open"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "call": "gc.hide_text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "closed"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "active_slot",
+                  "value": 3
+                },
+                {
+                  "setVar": "gc_state",
+                  "value": "logo"
+                },
+                {
+                  "play": "gc.logo.in"
+                },
+                {
+                  "call": "gc.open_text_sequence",
+                  "after": "gc.logo.in"
+                }
+              ],
+              "else": [
+                {
+                  "if": {
+                    "eq": [
+                      "vars.gc_state",
+                      "logo"
+                    ]
+                  },
+                  "then": [
+                    {
+                      "setVar": "active_slot",
+                      "value": 3
+                    },
+                    {
+                      "call": "gc.open_text_sequence"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": {
+                        "or": [
+                          {
+                            "ne": [
+                              "controls.gc3_linha1",
+                              "layers.gc_linha1.text"
+                            ]
+                          },
+                          {
+                            "ne": [
+                              "controls.gc3_linha2",
+                              "layers.gc_linha2.text"
+                            ]
+                          }
+                        ]
+                      },
+                      "then": [
+                        {
+                          "setVar": "active_slot",
+                          "value": 3
+                        },
+                        {
+                          "play": "gc.text.swap_out"
+                        },
+                        {
+                          "commit": [
+                            "gc3_linha1",
+                            "gc3_linha2"
+                          ],
+                          "after": "gc.text.swap_out"
+                        },
+                        {
+                          "call": "gc.play_text_enter",
+                          "after": "gc.text.swap_out"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "gc.hide_text": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "eq": [
+              "vars.gc_state",
+              "open"
+            ]
+          },
+          "then": [
+            {
+              "setVar": "gc_state",
+              "value": "logo"
+            },
+            {
+              "play": "gc.text.out"
+            }
+          ]
+        }
+      ]
+    },
+    "gc.hide_all": {
+      "queue": "gc",
+      "steps": [
+        {
+          "if": {
+            "eq": [
+              "vars.gc_state",
+              "open"
+            ]
+          },
+          "then": [
+            {
+              "setVar": "gc_state",
+              "value": "closed"
+            },
+            {
+              "play": "gc.text.out"
+            },
+            {
+              "play": "gc.logo.out",
+              "after": "gc.text.out"
+            }
+          ],
+          "else": [
+            {
+              "if": {
+                "eq": [
+                  "vars.gc_state",
+                  "logo"
+                ]
+              },
+              "then": [
+                {
+                  "setVar": "gc_state",
+                  "value": "closed"
+                },
+                {
+                  "play": "gc.logo.out"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

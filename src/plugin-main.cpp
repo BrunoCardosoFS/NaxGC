@@ -1,5 +1,5 @@
 /*
-NaxGC
+NaxTV
 Copyright (C) 2026 Bruno Cardoso <brunocardosofs@gmail.com>
 
 This program is free software; you can redistribute it and/or modify
@@ -16,28 +16,41 @@ You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
-#include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <plugin-support.h>
 
-#include "obs/naxgc_source.hpp"
-#include "ui/dock.hpp"
-#include "ws/vendor.hpp"
+#include "platform/module_registry.hpp"
+#include "platform/ws/vendor_host.hpp"
+
+#ifdef NAXTV_MODULE_GC
+#include "modules/gc/gc_module.hpp"
+#endif
 
 OBS_DECLARE_MODULE()
 
 bool obs_module_load(void)
 {
-	obs_register_source(&naxgc::naxgc_source_info);
-	naxgc::ui::register_dock();
-	naxgc::ws::register_vendor();
-	blog(LOG_INFO, "[NaxGC] plugin loaded successfully (version %s)", PLUGIN_VERSION);
+	auto &registry = naxtv::ModuleRegistry::instance();
+#ifdef NAXTV_MODULE_GC
+	registry.add_module(naxtv::gc::create_gc_module());
+#endif
+	// Future:
+	// #ifdef NAXTV_MODULE_LAYOUT
+	// registry.add_module(naxtv::layout::create_layout_module());
+	// #endif
+
+	naxtv::ws::VendorHost::instance().set_plugin_version(PLUGIN_VERSION ? PLUGIN_VERSION : "0.1.0");
+	registry.load_all();
+	naxtv::ws::VendorHost::instance().start_listening();
+
+	blog(LOG_INFO, "[NaxTV] plugin loaded successfully (version %s, %zu module(s))", PLUGIN_VERSION,
+	     registry.descriptors().size());
 	return true;
 }
 
 void obs_module_unload(void)
 {
-	naxgc::ws::unregister_vendor();
-	naxgc::ui::unregister_dock();
-	blog(LOG_INFO, "[NaxGC] plugin unloaded");
+	naxtv::ws::VendorHost::instance().shutdown();
+	naxtv::ModuleRegistry::instance().unload_all();
+	blog(LOG_INFO, "[NaxTV] plugin unloaded");
 }

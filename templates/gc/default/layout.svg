@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  NaxTV GC — Template de referência "NaxTV Broadcast" (canvas 1920x1080)
+
+  Elementos demonstrados:
+  - Lower Third / GC com abertura em dois estágios (marca -> barra completa),
+    rastro de borda colorido, divisor, emblema vetorial NaxTV e duas linhas
+    de texto com overflow "scaleX" e centralização automática de linha única.
+  - Marca de canto (bug) com transição OFF -> ON e tag "AO VIVO" deslizante
+    com ponto pulsante em loop.
+  - Relógio nativo (HH:mm) no canto superior direito com rastro de borda.
+  - Máscaras alfa (role: "mask") agrupadas ao final e nunca desenhadas.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+
+  <!-- ===== Lower Third / GC (rodapé) ===== -->
+  <g id="gc_group">
+    <rect id="gc_borda" x="80" y="872" width="1600" height="132" rx="10" fill="#00c2a8"/>
+    <rect id="gc_bg" x="86" y="872" width="1594" height="128" rx="8" fill="#0f172a"/>
+    <path id="gc_divisao" d="M304 894 V978" fill="none" stroke="#00c2a8" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.55"/>
+
+    <!-- Emblema geométrico original NaxTV -->
+    <g id="gc_logo">
+      <rect x="116" y="892" width="88" height="88" rx="18" fill="#00c2a8"/>
+      <path d="M138 958 V914 L182 958 V914" fill="none" stroke="#0f172a" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="224" y="942" width="8" height="22" rx="4" fill="#f8fafc" fill-opacity="0.85"/>
+      <rect x="240" y="924" width="8" height="40" rx="4" fill="#00c2a8"/>
+      <rect x="256" y="908" width="8" height="56" rx="4" fill="#f8fafc"/>
+    </g>
+
+    <!-- Quadros de texto (não desenhados; usados pelo TextRasterizer) -->
+    <rect id="txt_gc_linha1" x="332" y="888" width="1316" height="52" fill="none"/>
+    <rect id="txt_gc_linha2" x="332" y="942" width="1316" height="40" fill="none"/>
+  </g>
+
+  <!-- ===== Marca de canto (bug) + Tag AO VIVO (topo esquerdo) ===== -->
+  <g id="bug_group">
+    <g id="bug_live">
+      <rect x="72" y="108" width="152" height="30" rx="6" fill="#e11d48"/>
+      <circle id="bug_live_dot" cx="96" cy="123" r="5" fill="#ffffff"/>
+      <rect id="txt_bug_live" x="108" y="108" width="108" height="30" fill="none"/>
+    </g>
+
+    <g id="bug_off">
+      <rect x="72" y="48" width="152" height="52" rx="10" fill="#0f172a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5" stroke-opacity="0.25"/>
+      <path d="M98 85 V63 L120 85 V63" fill="none" stroke="#f8fafc" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.75"/>
+      <rect x="148" y="76" width="6" height="10" rx="3" fill="#f8fafc" fill-opacity="0.55"/>
+      <rect x="160" y="69" width="6" height="17" rx="3" fill="#f8fafc" fill-opacity="0.65"/>
+      <rect x="172" y="62" width="6" height="24" rx="3" fill="#f8fafc" fill-opacity="0.75"/>
+    </g>
+
+    <g id="bug_on">
+      <rect x="72" y="48" width="152" height="52" rx="10" fill="#0f172a"/>
+      <rect x="72" y="48" width="6" height="52" rx="3" fill="#00c2a8"/>
+      <path d="M98 85 V63 L120 85 V63" fill="none" stroke="#00c2a8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="148" y="76" width="6" height="10" rx="3" fill="#f8fafc" fill-opacity="0.8"/>
+      <rect x="160" y="69" width="6" height="17" rx="3" fill="#00c2a8"/>
+      <rect x="172" y="62" width="6" height="24" rx="3" fill="#f8fafc"/>
+    </g>
+  </g>
+
+  <!-- ===== Relógio nativo (topo direito) ===== -->
+  <g id="relogio_group">
+    <rect id="relogio_borda" x="1700" y="48" width="148" height="52" rx="8" fill="#00c2a8"/>
+    <rect id="relogio_bg" x="1700" y="48" width="142" height="52" rx="8" fill="#0f172a"/>
+    <rect id="txt_relogio" x="1704" y="48" width="134" height="52" fill="none"/>
+  </g>
+
+  <!-- ===== Máscaras (role: mask) — nunca são desenhadas ===== -->
+  <g id="masks">
+    <rect id="gc_borda_mask" x="80" y="872" width="1600" height="132" fill="#ffffff"/>
+    <rect id="gc_mask" x="80" y="872" width="1600" height="132" fill="#ffffff"/>
+    <rect id="relogio_borda_mask" x="1700" y="48" width="148" height="52" fill="#ffffff"/>
+    <rect id="relogio_mask" x="1700" y="48" width="148" height="52" fill="#ffffff"/>
+    <rect id="bug_live_mask" x="72" y="104" width="152" height="38" fill="#ffffff"/>
+  </g>
+
+</svg>

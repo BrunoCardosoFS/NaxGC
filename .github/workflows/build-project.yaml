@@ -167,7 +167,7 @@ jobs:
 
       - name: Run Unit Tests 🧪
         run: |
-          cmake --build build_macos --target naxgc_core_tests naxgc_perf_tests --config ${{ needs.check-event.outputs.config }}
+          cmake --build build_macos --target naxtv_tests naxtv_gc_perf_tests --config ${{ needs.check-event.outputs.config }}
           ctest --test-dir build_macos --build-config ${{ needs.check-event.outputs.config }} --output-on-failure
 
       - name: Package Plugin 📀

@@ -42,7 +42,7 @@ O painel (`panel`) descreve a UI que o plugin gera no dock. Implementação: [ar
 | `persist` | booleano | Quando `false`, ignora valores persistidos de sessões anteriores ao carregar o template (`true` por padrão) |
 | `fullRow` | booleano | Quando `true`, o controle ocupa todas as colunas da linha em seções com múltiplas colunas (`false` por padrão) |
 
-A `key` é usada pelo WebSocket (`set`) e para persistir valores. Quando `buffered` é `false` (padrão), alterações em controles com `bind` são aplicadas imediatamente na cena no próximo tick; com `buffered: true`, o valor fica em espera até ser aplicado por `{ "commit": "all" }` (ou por chave) em uma `action` ([ADR 0008](../decisions/0008-acoes-declarativas-condicionais-sem-script.md)).
+A `key` é usada pelo WebSocket (`set`) e para persistir valores. Quando `buffered` é `false` (padrão), alterações em controles com `bind` são aplicadas imediatamente na cena no próximo tick; com `buffered: true`, o valor fica em espera até ser aplicado por `{ "commit": "all" }` (ou por chave) em uma `action` ([ADR 0008](../../../decisions/0008-acoes-declarativas-condicionais-sem-script.md)).
 
 ## Tipos
 
@@ -60,7 +60,7 @@ Booleano. Pode usar `bind` (ex.: `layers.tag_aovivo.visible`), ações de transi
   "key": "relogio", "label": "Relógio", "type": "toggle",
   "default": false, "persist": false,
   "onAction": "relogio.show", "offAction": "relogio.hide",
-  "hotkey": "NaxGC: Relógio"
+  "hotkey": "NaxTV GC: Relógio"
 }
 ```
 
@@ -87,7 +87,7 @@ Cada opção tem `label` e **um** destes:
 
 ### `button`
 ```json
-{ "type": "button", "label": "▶ Entrar", "action": "show", "style": "primary", "hotkey": "NaxGC: Entrar" }
+{ "type": "button", "label": "▶ Entrar", "action": "show", "style": "primary", "hotkey": "NaxTV GC: Entrar" }
 ```
 
 | Campo | Descrição |

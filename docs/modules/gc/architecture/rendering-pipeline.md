@@ -1,6 +1,6 @@
 # Pipeline de renderização
 
-Implementado em `src/render/`. Toda chamada `gs_*` roda na thread gráfica.
+Implementado em `src/modules/gc/render/`. Toda chamada `gs_*` roda na thread gráfica.
 
 ## Visão geral
 

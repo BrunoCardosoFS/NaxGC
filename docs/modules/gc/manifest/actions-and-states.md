@@ -48,7 +48,7 @@ Uma ação pode ser declarada como lista de passos (forma curta, usando `"queue"
 | `queue` | `"default"` | Nome da fila de execução; filas diferentes rodam em paralelo sem se bloquear (ex.: `"logo"`, `"gc"`, `"relogio"`) |
 | `policy` | `"queue"` | `"queue"`: se a fila ainda estiver executando clips não-loop ou passos pendentes, aguarda terminar para rodar em seguida (substituindo outra ação ainda na espera da mesma fila); `"interrupt"`: cancela imediatamente passos/clips não-loop da fila e executa na hora |
 
-- **Padrão do NaxGC (`"queue"`)**: evita colisões de animação ao clicar rápido em sequência (ex.: clicar em sair ou atualizar texto enquanto a entrada ainda está ocorrendo).
+- **Padrão do NaxTV GC (`"queue"`)**: evita colisões de animação ao clicar rápido em sequência (ex.: clicar em sair ou atualizar texto enquanto a entrada ainda está ocorrendo).
 - Clips com `loop: true` **não** bloqueiam a fila.
 - Chamadas internas via `call` herdam a fila da ação chamadora e executam inline sem entrar no fim da fila.
 
@@ -85,7 +85,7 @@ Não são obrigatórias, mas painel e documentação assumem esses nomes nos exe
 ## Padrões úteis
 
 - **Reset duro**: `{ "set": "offair" }` como ação `reset`.
-- **Trocar texto no ar**: defina o controle com `"buffered": true` e use `if` + `after` + `commit`: toque um clip de saída do texto, aguarde (`"after"`), aplique o novo texto (`"commit": "all"`) e toque o clip de entrada. Veja [`template_news/manifest.json`](../../template_news/manifest.json).
+- **Trocar texto no ar**: defina o controle com `"buffered": true` e use `if` + `after` + `commit`: toque um clip de saída do texto, aguarde (`"after"`), aplique o novo texto (`"commit": "all"`) e toque o clip de entrada. Veja [`template_news/manifest.json`](../../../../template_news/manifest.json).
 - **Auto-saída**: `{ "play": "main.out", "delay": 8.0 }` ao final de `show` retira o GC após 8 s (verifique se o `hide` manual deve cancelar: use `stop` do clip correspondente).
 
 ## Validação

@@ -1,45 +1,41 @@
-# NaxGC
+# NaxTV
 
-Gerador de caracteres (GC) nativo para OBS Studio, com SVG animado, painel de controle gerado automaticamente e controle remoto via obs-websocket, tudo definido por um template em JSON.
+Suíte modular nativa em **C++17 para OBS Studio** para automação e gráficos de broadcast/streaming, entregue em um **único plugin** (`naxtv`).
 
-> **Status:** `dev`. A evolução até a `0.1.0` (`alpha`) e `1.0.0` segue o [roadmap](docs/ROADMAP.md).
+> **Status:** `dev`. Evolução acompanhada em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-## Por que existe
+## Módulos
 
-Geradores de caracteres feitos em HTML rodando no Browser Source (CEF) sofrem com perda de quadros, porque a animação roda fora de sincronia com o relógio de vídeo do OBS. O NaxGC é uma **fonte nativa**: a animação é calculada a partir do tempo de cada quadro do OBS (`video_tick`) e desenhada na GPU, então fica determinística e suave.
+| Módulo | Namespace / ID | Descrição | Status |
+|---|---|---|---|
+| **GC** | `gc` (`naxtv::gc`) | Gerador de caracteres declarativo em JSON + SVG com animação na GPU, dock Qt gerado do manifest e controle remoto `gc.*`. | `dev` (M0–M8 e O1–O6 concluídos) |
+| **Layout** | `layout` (`naxtv::layout`) | Divisão de tela / composição multi-fontes nativa na GPU com presets embutidos + JSON, transições suaves, bordas, cantos arredondados e crop (`layout.*`). | Especificado (L0–L6 pendentes) |
 
-## O que ele faz
+## Por que nativo?
 
-- **Fonte nativa** do OBS que renderiza o template.
-- **Template declarativo**: `manifest.json` + `layout.svg`.
-- **Animações em JSON**: clips com tracks, easings, keyframes, loops e triggers (uma animação dispara outras).
-- **Máscaras** e **layers aninhadas**.
-- **Painel de controle (dock Qt) gerado do manifest**: campos de texto, cores, toggles, dropdowns, botões, seções.
-- **Controle via obs-websocket** (vendor `naxgc`): o mesmo que o painel faz, Companion/Stream Deck/scripts também fazem.
-- **Recarga sob demanda** do template pelo painel, preservando os valores dos controles.
+Browser Sources (CEF) perdem quadros e não sincronizam com o relógio de vídeo do OBS. No **NaxTV**, todos os módulos são **fontes nativas** dirigidas exclusivamente pelo `seconds` do `video_tick` e desenhadas diretamente na GPU.
 
-## Como funciona (resumo)
+## Arquitetura (resumo)
 
-```
-template/ (manifest.json + layout.svg + fonts)
-        │  parse + validação
-        ▼
-   Cena (layers, propriedades) ◄── Painel Qt / obs-websocket  (via fila de comandos)
-        │
-   Animator (clips, triggers, easing)  ── avança com o tempo do video_tick
-        │
-   Renderizador (texturas por layer, matrizes, máscaras)  ──► OBS
+```text
+OBS Studio
+  └─ Plugin único: naxtv (ModuleRegistry + VendorHost 'naxtv')
+       ├── src/common/          # Result, Color, Mat2D, SafePath, Easing (C++17 puro)
+       ├── src/platform/        # IModule, WsRouter (system.*), TexrenderPool, CollapsibleSection
+       └── src/modules/
+            ├── gc/             # naxtv_gc_source | Dock "NaxTV - GC" | WS gc.*
+            └── layout/         # (futuro) naxtv_layout_source | Dock "NaxTV - Layouts" | WS layout.*
 ```
 
-Detalhes em [`docs/architecture/overview.md`](docs/architecture/overview.md).
+Detalhes em [`docs/architecture/overview.md`](docs/architecture/overview.md) e [`docs/architecture/module-system.md`](docs/architecture/module-system.md).
 
-## Exemplo de manifest (trecho)
+## Exemplo rápido — Módulo GC
 
 ```json
 {
   "layers": {
-    "linha1":     { "type": "svg",  "id": "linha1" },
-    "linha1mask": { "type": "svg",  "id": "linha1mask", "role": "mask" },
+    "linha1":      { "type": "svg",  "id": "linha1" },
+    "linha1mask":  { "type": "svg",  "id": "linha1mask", "role": "mask" },
     "linha1texto": { "type": "text", "id": "txt_linha1", "mask": "linha1mask", "font": "Inter", "size": 46 }
   },
   "animations": {
@@ -51,39 +47,40 @@ Detalhes em [`docs/architecture/overview.md`](docs/architecture/overview.md).
 }
 ```
 
-O template completo está em [`template/`](template/).
+O template completo de referência está em [`templates/gc/default/`](templates/gc/default/).
 
 ## Estrutura do repositório
 
-```
-AGENTS.md          instruções para agentes de código e contribuidores
+```text
+AGENTS.md          regras e armadilhas para contribuidores e agentes
 README.md          este arquivo
-docs/              documentação (índice em docs/README.md)
-template/          template padrão de exemplo
-  manifest.json    layers, painel, estados, animações, ações
-  layout.svg       visual (grupos/elementos com id)
-  fonts/           fontes do template (Inter, licença OFL)
-src/               código-fonte do plugin (core, render, obs; ui e ws nos marcos M6/M7)
-tests/             testes unitários, fixtures de manifest e golden tests
-schemas/           JSON Schema do manifest (manifest.schema.json)
+docs/              documentação da plataforma e dos módulos (índice em docs/README.md)
+templates/         templates de referência por módulo (templates/gc/default/)
+schemas/           JSON Schemas por módulo (schemas/gc/manifest.schema.json)
+src/
+  plugin-main.cpp  bootstrap dos módulos habilitados
+  common/          utilitários e easing sem OBS/Qt
+  platform/        IModule, ModuleRegistry, WsRouter, VendorHost, UI/render compartilhados
+  modules/gc/      módulo GC (vertical slice)
+tests/             testes unitários (common, platform, modules/gc) e perf_test
 ```
-
-Mais detalhes da organização em [`AGENTS.md`](AGENTS.md).
 
 ## Requisitos
 
-- OBS Studio 30.0+ (Qt 6 e frontend API).
-- obs-websocket 5.x (já incluso no OBS recente) para o controle remoto.
-- Para compilar: CMake, compilador C++17, toolchain da plataforma (ver [`docs/guides/building.md`](docs/guides/building.md)).
+- OBS Studio **30.0+** (Qt 6 e frontend API).
+- `obs-websocket` 5.x (incluso no OBS recente) para controle remoto via vendor `naxtv`.
+- Para compilar: CMake 3.28+ (VS 2026 exige CMake incluso no VS 2026 ou CMake 4.x), compilador C++17, toolchain da plataforma (ver [`docs/guides/building.md`](docs/guides/building.md)).
 
 ## Documentação
 
 - [Índice da documentação](docs/README.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Especificação do manifest](docs/manifest/specification.md)
-- [Guia para criar templates](docs/guides/authoring-templates.md)
-- [API WebSocket](docs/api/websocket-vendor.md)
+- [Roadmap global](docs/ROADMAP.md)
+- [Sistema de módulos](docs/architecture/module-system.md)
+- [Como criar um novo módulo](docs/guides/creating-a-module.md)
+- [Módulo GC](docs/modules/gc/README.md)
+- [Módulo Layout (especificação inicial)](docs/modules/layout/README.md)
+- [Guia de integração WebSocket](docs/guides/websocket-integration.md)
 
 ## Licença
 
-GPL v2 (ver [`LICENSE`](LICENSE)). As fontes em `template/fonts/` mantêm suas próprias licenças (Inter: SIL OFL 1.1, ver `template/fonts/OFL.txt`).
+GPL v2 (ver [`LICENSE`](LICENSE)). Fontes em `templates/gc/default/fonts/` mantêm suas próprias licenças (Inter: SIL OFL 1.1, ver `templates/gc/default/fonts/OFL.txt`).

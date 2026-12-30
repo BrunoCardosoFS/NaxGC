@@ -1,6 +1,6 @@
 # Convenções do SVG
 
-O SVG é o **visual**; o manifest é o **comportamento**. Estas regras tornam o SVG previsível para o NaxGC.
+O SVG é o **visual**; o manifest é o **comportamento**. Estas regras tornam o SVG previsível para o NaxTV GC.
 
 ## 1. Tamanho
 
@@ -20,7 +20,7 @@ A ordem dos elementos no arquivo é a ordem de empilhamento (primeiro = fundo). 
 
 ## 4. Texto
 
-- **Não use `<text>`** para texto dinâmico. Crie um `<rect id="txt_...">` com `fill="none"` como **quadro**; o NaxGC renderiza o texto dentro dele.
+- **Não use `<text>`** para texto dinâmico. Crie um `<rect id="txt_...">` com `fill="none"` como **quadro**; o NaxTV GC renderiza o texto dentro dele.
 - Texto estático também pode ser quadro + `text` fixo no manifest (ex.: `AO VIVO`).
 - Converta textos decorativos em **curvas/paths** se precisarem aparecer exatamente como no editor.
 
@@ -51,7 +51,7 @@ A ordem dos elementos no arquivo é a ordem de empilhamento (primeiro = fundo). 
 
 - **Inkscape**: Salvar como *SVG simples*; confira IDs em Editar → Editor XML. Desative "estilo CSS" se possível (prefira atributos de apresentação).
 - **Figma**: nome da layer vira `id` ao exportar; "Include `id` attribute" ligado.
-- Evite *clip-path* e *mask* do próprio SVG; use máscaras do NaxGC (`role: "mask"`).
+- Evite *clip-path* e *mask* do próprio SVG; use máscaras do NaxTV GC (`role: "mask"`).
 
 ## 9. Posição de repouso
 

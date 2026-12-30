@@ -1,61 +1,48 @@
-# Documentação do NaxGC
+# Documentação do NaxTV
 
-Ponto de entrada. Se é a primeira vez: leia [Visão geral da arquitetura](architecture/overview.md) e depois [Especificação do manifest](manifest/specification.md).
+Ponto de entrada da documentação da suíte **NaxTV** (plugin modular nativo para OBS Studio).
 
-## Mapa
+## Mapa geral
 
 | Pasta / arquivo | Conteúdo |
 |---|---|
-| [`ROADMAP.md`](ROADMAP.md) | Marcos, entregas e critérios de aceite |
-| [`GLOSSARY.md`](GLOSSARY.md) | Termos usados no projeto |
-| [`architecture/`](architecture/) | Como o plugin é organizado por dentro |
-| [`manifest/`](manifest/) | Contrato público: formato do template (`manifest.json`) |
-| [`api/`](api/) | Interfaces: API interna do Engine e vendor API do WebSocket |
-| [`guides/`](guides/) | Passo a passo: começar, compilar, testar, criar templates, depurar |
-| [`decisions/`](decisions/) | ADRs — decisões de arquitetura e seus motivos |
+| [`ROADMAP.md`](ROADMAP.md) | Roadmap global da suíte e resumo de status por módulo |
+| [`GLOSSARY.md`](GLOSSARY.md) | Glossário da plataforma e dos módulos |
+| [`architecture/`](architecture/) | Arquitetura da plataforma NaxTV (módulos, layout de código, threads, WebSocket) |
+| [`guides/`](guides/) | Guias transversais (começar, compilar, testar, contribuir, criar módulos, WebSocket) |
+| [`decisions/`](decisions/) | ADRs — decisões arquiteturais e histórico |
+| [`modules/gc/`](modules/gc/README.md) | Documentação completa do módulo **GC** (manifest, render, animator, API, roadmap) |
+| [`modules/layout/`](modules/layout/README.md) | Especificação inicial do módulo **Layout** (divisão de tela multi-fontes) |
 
-## architecture/
+## Plataforma (`architecture/`)
 
-- [overview.md](architecture/overview.md) — visão geral, componentes e fluxo de dados
-- [module-layout.md](architecture/module-layout.md) — árvore de código-fonte e regras de dependência
-- [threading-model.md](architecture/threading-model.md) — threads, fila de comandos, sincronização
-- [scene-and-properties.md](architecture/scene-and-properties.md) — modelo de cena, layers e propriedades
-- [animation-engine.md](architecture/animation-engine.md) — clips, tracks, triggers, easing, tempo
-- [rendering-pipeline.md](architecture/rendering-pipeline.md) — rasterização, texturas, máscaras, desenho
-- [control-panel.md](architecture/control-panel.md) — como o dock é gerado do manifest
+- [overview.md](architecture/overview.md) — visão geral da suíte modular e fluxo de inicialização
+- [module-system.md](architecture/module-system.md) — interface `IModule`, `ModuleRegistry`, ciclo de vida e opções CMake
+- [workspace-layout.md](architecture/workspace-layout.md) — árvore de código, targets CMake e regras de dependência
+- [threading-model.md](architecture/threading-model.md) — regras globais de threads (OBS/GPU/Qt/WebSocket/Workers)
+- [websocket-router.md](architecture/websocket-router.md) — vendor único `naxtv`, rotas `system.*` e roteamento namespaced
 
-## manifest/
+## Guias (`guides/`)
 
-- [specification.md](manifest/specification.md) — estrutura geral, campos de topo, versionamento
-- [layers.md](manifest/layers.md) — tipos de layer, propriedades, máscaras, hierarquia
-- [animations.md](manifest/animations.md) — clips, tracks, keyframes, easings, triggers
-- [controls-and-panel.md](manifest/controls-and-panel.md) — painel, seções e controles
-- [actions-and-states.md](manifest/actions-and-states.md) — ações (`show`/`hide`) e estados nomeados
-- [validation.md](manifest/validation.md) — erros, avisos e JSON Schema
+- [getting-started.md](guides/getting-started.md) — primeiros passos para operadores, autores e desenvolvedores
+- [building.md](guides/building.md) — pré-requisitos, presets, opções CMake e instalação no OBS
+- [testing.md](guides/testing.md) — estratégia de testes (`naxtv_tests`, `naxtv_gc_perf_tests`, decoupling)
+- [contributing.md](guides/contributing.md) — fluxo de PRs, commits e estilo
+- [websocket-integration.md](guides/websocket-integration.md) — exemplos Companion, Node.js e Python (vendor `naxtv`)
+- [creating-a-module.md](guides/creating-a-module.md) — passo a passo para adicionar um novo módulo ao NaxTV
 
-## api/
+## Módulos
 
-- [engine-api.md](api/engine-api.md) — API interna única usada por painel e WebSocket
-- [websocket-vendor.md](api/websocket-vendor.md) — requests e eventos do vendor `naxgc`
+- [**GC (`naxtv::gc`)**](modules/gc/README.md) — gerador de caracteres SVG/JSON ([roadmap](modules/gc/roadmap.md), [manifest](modules/gc/manifest/specification.md), [API WS](modules/gc/api/websocket-gc.md))
+- [**Layout (`naxtv::layout`)**](modules/layout/README.md) — divisão de tela multi-fontes na GPU ([roadmap](modules/layout/roadmap.md), [arquitetura](modules/layout/architecture.md), [presets](modules/layout/presets-specification.md), [API WS](modules/layout/websocket-layout.md))
 
-## guides/
-
-- [getting-started.md](guides/getting-started.md)
-- [building.md](guides/building.md)
-- [testing.md](guides/testing.md)
-- [authoring-templates.md](guides/authoring-templates.md)
-- [svg-conventions.md](guides/svg-conventions.md)
-- [websocket-integration.md](guides/websocket-integration.md)
-- [debugging-and-performance.md](guides/debugging-and-performance.md)
-- [contributing.md](guides/contributing.md)
-
-## decisions/
+## Decisões (`decisions/`)
 
 Índice e formato em [decisions/README.md](decisions/README.md).
 
 ## Regras para manter a documentação
 
-1. Mudou o formato do manifest? Atualize `manifest/`, o `template/` e o schema no mesmo PR.
-2. Decisão nova e relevante? Crie uma ADR.
-3. Mudou o escopo ou terminou um marco? Atualize o `ROADMAP.md`.
-4. Documentação em pt-BR; código e comentários em inglês.
+1. Mudou o contrato de um módulo (ex.: manifest GC, preset Layout)? Atualize `docs/modules/<id>/`, `schemas/<id>/` e `templates/<id>/` no mesmo PR.
+2. Decisão arquitetural nova? Crie uma ADR em `docs/decisions/`.
+3. Concluiu um marco? Atualize o roadmap do módulo e o resumo em `docs/ROADMAP.md`.
+4. Documentação em **pt-BR**; código e comentários em **inglês**.

@@ -13,7 +13,7 @@ Precisamos rasterizar nós do SVG por `id` com dependência leve, e renderizar t
 - (+) Texto de alta qualidade, com fontes do pacote e métricas controláveis.
 - (+) Reaproveita o Qt já exigido pelo dock.
 - (−) Dependência do Qt também no render (isolada em `render/rasterizer_text`).
-- (−) Designers precisam seguir a convenção de quadros de texto ([svg-conventions](../guides/svg-conventions.md)).
+- (−) Designers precisam seguir a convenção de quadros de texto ([svg-conventions](../modules/gc/guides/svg-conventions.md)).
 
 ## Alternativas consideradas
 - resvg: melhor fidelidade, mas integração C++ mais pesada.

@@ -1,6 +1,6 @@
 # API interna do Engine
 
-Superfície única usada por **painel**, **WebSocket** e **hotkeys**. Definida em `src/core/engine/engine.hpp`. Nada fora do Engine deve tocar a Scene.
+Superfície única usada por **painel**, **WebSocket** e **hotkeys**. Definida em `src/modules/gc/core/engine/engine.hpp`. Nada fora do Engine deve tocar a Scene.
 
 ## Princípios
 
@@ -12,7 +12,7 @@ Superfície única usada por **painel**, **WebSocket** e **hotkeys**. Definida e
 ## Interface (esboço)
 
 ```cpp
-namespace naxgc {
+namespace naxtv::gc {
 
 struct Error { std::string code; std::string message; };      // ex.: "NXG-R001"
 template <class T> using Result = /* expected-like */;

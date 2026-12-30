@@ -74,7 +74,7 @@ Configuráveis em constantes do `core`; mudanças devem ser documentadas aqui.
 
 ## JSON Schema
 
-- Arquivo: `schemas/manifest.schema.json`, referenciado pelo `$schema` do template.
+- Arquivo: `schemas/gc/manifest.schema.json`, referenciado pelo `$schema` do template.
 - Cobre a etapa 2 (estrutura). As etapas 3–6 exigem lógica e ficam no motor.
 - Uso no VS Code: com `$schema` apontando para o arquivo, há autocomplete e validação enquanto se edita.
 
@@ -82,4 +82,4 @@ Configuráveis em constantes do `core`; mudanças devem ser documentadas aqui.
 
 - **Carga inicial**: instância fica sem template; painel exibe erros.
 - **Recarga (recarregar/troca)**: mantém o template anterior; erros no painel e no log.
-- Erros nunca interrompem o OBS; o log usa `[NaxGC]` e inclui o código.
+- Erros nunca interrompem o OBS; o log usa `[NaxTV][GC]` e inclui o código.

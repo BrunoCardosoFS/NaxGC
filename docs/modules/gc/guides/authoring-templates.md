@@ -1,8 +1,8 @@
 # Guia completo de autoria de templates
 
-Um template do **NaxGC** é um pacote declarativo em pasta local contendo o visual vetorial (`layout.svg`), a coreografia e controles (`manifest.json`) e as fontes do projeto (`fonts/`). Não há HTML, JavaScript ou código C++ específico por template.
+Um template do **NaxTV GC** é um pacote declarativo em pasta local contendo o visual vetorial (`layout.svg`), a coreografia e controles (`manifest.json`) e as fontes do projeto (`fonts/`). Não há HTML, JavaScript ou código C++ específico por template.
 
-Use o pacote [`template/`](../../template/) como ponto de partida e consulte a referência completa da especificação em [`manifest/specification.md`](../manifest/specification.md).
+Use o pacote [`templates/gc/default/`](../../../../templates/gc/default/) como ponto de partida e consulte a referência completa da especificação em [`manifest/specification.md`](../manifest/specification.md).
 
 ---
 
@@ -28,37 +28,37 @@ Regras de segurança aplicadas no carregamento:
 
 ## 2. Configurando o VS Code com JSON Schema
 
-O repositório fornece [`schemas/manifest.schema.json`](../../schemas/manifest.schema.json) (JSON Schema Draft 2020-12). Ao adicionar `"$schema"` no topo do `manifest.json`, editores como o VS Code passam a oferecer autocomplete, documentação inline e validação de tipos enquanto você digita:
+O repositório fornece [`schemas/gc/manifest.schema.json`](../../../../schemas/gc/manifest.schema.json) (JSON Schema Draft 2020-12). Ao adicionar `"$schema"` no topo do `manifest.json`, editores como o VS Code passam a oferecer autocomplete, documentação inline e validação de tipos enquanto você digita:
 
 ```json
 {
-  "$schema": "../schemas/manifest.schema.json",
+  "$schema": "../schemas/gc/manifest.schema.json",
   "schema": 1,
   "meta": {
     "id": "meu.estudio.lower-third",
     "name": "Lower Third Principal",
     "version": "0.1.0",
-    "requires": { "naxgc": ">=0.1.0" }
+    "requires": { "naxtv": ">=0.1.0" }
   }
 }
 ```
 
 > [!TIP]
-> Se o seu template estiver fora do repositório do NaxGC, aponte `"$schema"` para o caminho relativo ou local do arquivo `manifest.schema.json`, ou configure `json.schemas` no `.vscode/settings.json`. Campos experimentais ou metadados privados podem usar o prefixo `x-` sem gerar avisos `NXG-W004`.
+> Se o seu template estiver fora do repositório do NaxTV GC, aponte `"$schema"` para o caminho relativo ou local do arquivo `manifest.schema.json`, ou configure `json.schemas` no `.vscode/settings.json`. Campos experimentais ou metadados privados podem usar o prefixo `x-` sem gerar avisos `NXG-W004`.
 
 ---
 
-## 3. Passo a passo: construindo um GC do zero (estudo de caso `template/`)
+## 3. Passo a passo: construindo um GC do zero (estudo de caso `templates/gc/default/`)
 
 ### Passo 1 — Desenhe o SVG na pose final ("no ar")
 
 1. Crie o documento no Inkscape ou Figma com `width`, `height` e `viewBox` idênticos ao `canvas` do manifest (ex.: `1920×1080`).
-2. **Desenhe tudo na posição de repouso (no ar)**. No NaxGC, `x` e `y` das animações são **deslocamentos em pixels a partir do SVG**, não coordenadas absolutas.
+2. **Desenhe tudo na posição de repouso (no ar)**. No NaxTV GC, `x` e `y` das animações são **deslocamentos em pixels a partir do SVG**, não coordenadas absolutas.
 3. **Ordem dos elementos = z-order**: o que aparece primeiro no SVG fica atrás; o que aparece depois fica na frente.
 4. **Texto usa quadro `<rect>`**: nunca use `<text>` para conteúdo dinâmico. Crie um `<rect id="txt_..." fill="none"/>` indicando a área útil onde o Qt vai rasterizar o texto.
 5. **Máscaras ficam em um grupo dedicado ao final** (ex.: `<g id="masks">`) com formas sólidas.
 
-Veja o exemplo de [`template/layout.svg`](../../template/layout.svg):
+Veja o exemplo de [`templates/gc/default/layout.svg`](../../../../templates/gc/default/layout.svg):
 
 ```xml
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
@@ -194,8 +194,8 @@ Boas práticas de animação:
     {
       "title": "Exibição",
       "controls": [
-        { "type": "button", "label": "▶ Entrar", "action": "show", "style": "primary", "hotkey": "NaxGC: Entrar" },
-        { "type": "button", "label": "■ Sair",   "action": "hide", "hotkey": "NaxGC: Sair" }
+        { "type": "button", "label": "▶ Entrar", "action": "show", "style": "primary", "hotkey": "NaxTV GC: Entrar" },
+        { "type": "button", "label": "■ Sair",   "action": "hide", "hotkey": "NaxTV GC: Sair" }
       ]
     }
   ]
@@ -279,9 +279,9 @@ Boas práticas de animação:
 
 ## 5. Fluxo de iteração e depuração no OBS
 
-1. Adicione uma fonte **NaxGC** à cena e selecione a pasta do seu template nas **Propriedades**.
+1. Adicione uma fonte **NaxTV GC** à cena e selecione a pasta do seu template nas **Propriedades**.
 2. Edite `manifest.json` ou `layout.svg` no seu editor de texto/SVG.
-3. No painel dock **NaxGC**, clique em **Reload** (não é preciso reiniciar o OBS).
+3. No painel dock **NaxTV GC**, clique em **Reload** (não é preciso reiniciar o OBS).
    - Se o template for válido, a nova versão entra no ar imediatamente preservando os valores atuais dos controles compatíveis.
    - Se houver erro de validação, **o template anterior continua ativo** e o banner vermelho no topo do dock exibe todos os problemas com **linha, coluna e caminho JSON**:
      ```text
@@ -294,7 +294,7 @@ Boas práticas de animação:
      - cruzes **amarelas** no pivô (`origin`) de cada layer;
      - rótulos `nome (#svg_id)` sobre cada layer ativa;
      - painel HUD no canto superior esquerdo com **FPS do animator**, **tempo médio/máximo de `video_tick` e `video_render`**, **texturas GPU**, **re-rasterizações/s** e **clips ativos**.
-   - **Verbose logging**: registra no log do OBS (`Ajuda → Arquivos de log`, prefixo `[NaxGC][Verbose]`) cada clip iniciado/finalizado, mudança de estado e tempo de re-rasterização por layer.
+   - **Verbose logging**: registra no log do OBS (`Ajuda → Arquivos de log`, prefixo `[NaxTV][GC][Verbose]`) cada clip iniciado/finalizado, mudança de estado e tempo de re-rasterização por layer.
 
 > [!IMPORTANT]
 > Desative **Show debug overlay** antes de ir ao ar — a opção é intencionalmente restrita às Propriedades da fonte para evitar ativação acidental durante a transmissão.

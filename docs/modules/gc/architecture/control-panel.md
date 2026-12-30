@@ -1,12 +1,12 @@
 # Painel de controle (dock Qt)
 
-Implementado em `src/ui/`. O painel **não conhece nenhum template**: ele é construído a partir de `panel` no manifest.
+Implementado em `src/modules/gc/ui/`. O painel **não conhece nenhum template**: ele é construído a partir de `panel` no manifest.
 
 ## Estrutura
 
 ```
-Dock "NaxGC"
- ├─ Seletor de instância  (fontes NaxGC existentes nas cenas)
+Dock "NaxTV GC"
+ ├─ Seletor de instância  (fontes NaxTV GC existentes nas cenas)
  ├─ Cabeçalho: nome do template, botão "Recarregar"
  └─ Conteúdo gerado de panel.sections
       ├─ Seção (título, colapsável)
@@ -14,7 +14,7 @@ Dock "NaxGC"
       └─ ...
 ```
 
-- Registro: `obs_frontend_add_dock_by_id("naxgc-dock", "NaxGC", widget)` (OBS recente; fallback `obs_frontend_add_custom_qdock` em versões antigas — ver versão mínima no ROADMAP).
+- Registro: `obs_frontend_add_dock_by_id("naxtv_gc_dock", "NaxTV GC", widget)` (OBS recente; fallback `obs_frontend_add_custom_qdock` em versões antigas — ver versão mínima no ROADMAP).
 - Reconstrução completa do conteúdo ao: trocar de instância, trocar/recarregar template.
 
 ## Factory de controles

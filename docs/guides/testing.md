@@ -2,14 +2,14 @@
 
 ## Estratégia
 
-| Camada | Tipo | Precisa do OBS? |
+| Camada | Executável | Precisa do OBS? |
 |---|---|---|
-| `core` (manifest, cena, animator, easing, comandos) | Unitários + *golden* | **Não** |
-| `render` | Testes visuais offscreen (futuro) + checklist manual | Sim |
-| `ui`, `ws` | Testes de integração leves (futuro) + checklist manual | Sim |
-| Desempenho | Medição manual guiada (ver [debugging-and-performance](debugging-and-performance.md)) | Sim |
-
-O objetivo é que **tudo o que é lógica** esteja no `core` e seja coberto sem OBS.
+| `common` (`easing`, utilitários) | `naxtv_tests` | **Não** |
+| `platform` (`WsRouter`, `system.*`) | `naxtv_tests` | **Não** |
+| `modules/gc` (manifest, scene, rasterizer, animator, golden, mask, engine, control_factory, ws_protocol) | `naxtv_tests` | **Não** |
+| Desempenho GC (0 alocações steady state + benchmark 10.000 ticks) | `naxtv_gc_perf_tests` | **Não** |
+| Desacoplamento modular (`NAXTV_MODULE_GC=OFF`) | `naxtv_tests` (somente `common` + `platform`) | **Não** |
+| Integração visual / frame time real | Checklist manual no OBS | Sim |
 
 ## Executando
 
@@ -17,46 +17,37 @@ O objetivo é que **tudo o que é lógica** esteja no `core` e seja coberto sem 
 ctest --preset <preset> --output-on-failure
 ```
 
-## O que testar no `core`
+No Windows com VS 2026:
+```powershell
+& "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe" --preset windows-x64 --output-on-failure
+```
 
-### Manifest
-- `tests/fixtures/manifests/valid/*.json` carregam sem erros.
-- `tests/fixtures/manifests/invalid/*.json`: cada arquivo cobre **um** código (`NXG-E0xx`) e o teste confere o código e o caminho JSON reportados.
-- `template/manifest.json` valida sem erros nem avisos (teste obrigatório; protege o exemplo).
-- Caminhos inseguros (`..`, absolutos) são recusados.
+## O que é testado
 
-### Easing e tracks
-- Valores conhecidos em `u = 0, 0.25, 0.5, 1` para cada easing.
-- `keys` com interpolação entre segmentos; `from` omitido capturando valor atual.
-
-### Triggers e clips
-- Tempo residual: trigger em `at: 0.3` com `dt` irregular (0.017, 0.1, 0.033) inicia o filho com tempo local correto.
-- `linked` x `detached` ao parar o pai.
-- Conclusão do pai espera filhos `linked`.
-- Detecção de ciclos; limite de profundidade.
-- Loop sem deriva (`t - duration`).
-- Interrupção `out` durante `in`.
-
-### Engine
-- Ordem de comandos (`set` → `run_action`) no mesmo tick; `set_many` atômico.
-- Coalescência de `set` repetidos na fila.
-- Troca de template mantém o anterior em caso de erro.
-
-### Golden
-Avaliação do `template/` a 60 fps por N quadros: compara `x`, `opacity`, `scale` de layers-chave com `tests/fixtures/golden/*.json` (tolerância 1e-4). Regenerar golden só com justificativa no PR.
+- **`common`**: curvas de easing (`u = 0, 0.25, 0.5, 1`, `cubic-bezier`).
+- **`platform`**: `WsRouter` (`system.get_info`, `system.list_modules` com `array<object>`, registro/remoção de rotas, rejeição de duplicatas, erros `NXT-W001`/`NXT-W002`).
+- **`modules/gc`**:
+  - `tests/modules/gc/fixtures/manifests/valid/*.json` e `templates/gc/default/` validam sem erros nem avisos.
+  - `tests/modules/gc/fixtures/manifests/invalid/*.json`: cada fixture cobre um código `NXG-E0xx`.
+  - Triggers, tempo residual, `linked`/`detached`, ciclos, loops, `onEnd: revert`, `Engine` e atomicidade de `set_many`/`take`.
+  - Golden tests do template padrão a 60 fps.
+  - `control_factory` e `CollapsibleSection`.
+  - Contrato JSON `gc.*` e eventos `gc.*` compatíveis com `obs_data_t`.
+  - `naxtv_gc_perf_tests`: garante **0 alocações no heap** em 1000 quadros em steady state (ocioso e `loop_vivo`).
 
 ## Convenções
 
-- Um arquivo de teste por unidade (`animator_test.cpp`, `manifest_test.cpp`…).
-- Testes determinísticos: nunca use o relógio real; passe `dt` explícito.
-- Nomeie casos pelo comportamento (`trigger_starts_child_with_residual_time`).
+- Um arquivo de teste por unidade (`easing_test.cpp`, `ws_router_test.cpp`, `animator_test.cpp`…).
+- `QGuiApplication` instanciado na pilha em `tests/test_main.cpp` com escopo explícito.
+- Testes determinísticos: nunca use relógio real; passe `dt` explícito.
 
 ## Checklist manual antes de release (OBS real)
 
-- [ ] 60 fps por 10 min sem *missed/skipped/lagged frames* do plugin
+- [ ] 60 fps por 10 min sem *missed/skipped/lagged frames* atribuíveis ao plugin
 - [ ] Entrar/Sair repetidos 100× sem vazamento de memória/texturas
-- [ ] Trocar texto durante a animação sem *hitch*
+- [ ] Trocar texto durante animação sem *hitch*
 - [ ] Recarga manual de template válido e inválido
-- [ ] Duas instâncias simultâneas (painel + WebSocket com `source`)
-- [ ] Fechar o OBS com GC no ar (sem crash)
+- [ ] Duas instâncias simultâneas (dock **NaxTV - GC** + WebSocket `naxtv` com `source`)
+- [ ] `system.list_modules` e `gc.list_sources` via obs-websocket
+- [ ] Fechar o OBS com gráfico no ar (sem crash)
 - [ ] Windows, Linux e macOS

@@ -1,6 +1,6 @@
 # Especificação do manifest (schema 1)
 
-Contrato público do NaxGC. O exemplo de referência é [`template/manifest.json`](../../template/manifest.json).
+Contrato público do NaxTV GC. O exemplo de referência é [`templates/gc/default/manifest.json`](../../../../templates/gc/default/manifest.json).
 
 ## Pacote de template
 
@@ -45,7 +45,7 @@ Campos desconhecidos geram **aviso** (não erro) para permitir extensões futura
 | `version` | string | não | SemVer do template |
 | `author` | string | não | |
 | `description` | string | não | |
-| `requires` | objeto | não | Ex.: `{ "naxgc": ">=0.1.0" }`; template incompatível é recusado com mensagem clara |
+| `requires` | objeto | não | Ex.: `{ "naxtv": ">=0.1.0" }`; template incompatível é recusado com mensagem clara |
 
 ## `canvas`
 

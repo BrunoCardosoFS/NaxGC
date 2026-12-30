@@ -1,6 +1,6 @@
 # Motor de animação
 
-Implementado em `src/core/anim/`. Sem dependência de OBS: recebe `dt` e escreve propriedades.
+Implementado em `src/modules/gc/core/anim/`. Sem dependência de OBS: recebe `dt` e escreve propriedades.
 
 ## Conceitos
 
@@ -16,7 +16,7 @@ Implementado em `src/core/anim/`. Sem dependência de OBS: recebe `dt` e escreve
 - Tempo local de cada instância: `t += dt * speed`.
 - Cada tick executa, nesta ordem:
   1. drenar a fila de comandos (inicia/para clips, aplica estados, `Set`);
-  2. re-rasterizar layers sujas (ver [threading-model](threading-model.md));
+  2. re-rasterizar layers sujas (ver [threading-model](../../../architecture/threading-model.md));
   3. avançar instâncias e disparar triggers (com tempo residual);
   4. avaliar tracks e escrever valores animados;
   5. finalizar instâncias concluídas e emitir eventos.
@@ -90,4 +90,4 @@ Feita na carga (ver [manifest/validation](../manifest/validation.md)): referênc
 ## Testes
 
 - Unitários: easings (valores conhecidos), keyframes, tempo residual, ordem de triggers, interrupção, loop.
-- *Golden*: avaliar `template/` a 60 fps por N quadros e comparar propriedades-chave com arquivos em `tests/fixtures/golden/`.
+- *Golden*: avaliar `templates/gc/default/` a 60 fps por N quadros e comparar propriedades-chave com arquivos em `tests/fixtures/golden/`.

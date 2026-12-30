@@ -1,6 +1,8 @@
 # 0005 — Controle remoto via vendor API do obs-websocket
-- Status: Aceita
+- Status: Substituída por [0009](0009-arquitetura-modular-naxtv.md)
 - Data: 2026-11-02
+
+> **Nota (2026-12-29):** A decisão de usar a vendor API do `obs-websocket` 5.x permanece válida, porém o nome do vendor evoluiu de `naxgc` para o vendor unificado `naxtv` com roteamento namespaced (`system.*`, `gc.*`, `layout.*`), conforme registrado na [ADR 0009](0009-arquitetura-modular-naxtv.md).
 
 ## Contexto
 O GC precisa ser controlado por Stream Deck, Companion e scripts, sem criar um servidor próprio.

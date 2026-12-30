@@ -57,4 +57,4 @@ valor_efetivo = animado (se houver track ativa na propriedade) senão base
 
 ## Snapshot
 
-A cada tick o Engine publica (somente leitura) os valores dos controles e a lista de clips ativos. Ver [threading-model](threading-model.md).
+A cada tick o Engine publica (somente leitura) os valores dos controles e a lista de clips ativos. Ver [threading-model](../../../architecture/threading-model.md).

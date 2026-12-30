@@ -32,7 +32,11 @@ TEST_CASE("WsRouter exposes built-in system.get_info and system.list_modules")
 	WsRouter router("0.2.0", []() {
 		return std::vector<ModuleWsInfo>{
 			ModuleWsInfo{"gc", "NaxTV GC", "0.2.0", "Character generator", {"gc.play", "gc.stop"}},
-			ModuleWsInfo{"layout", "NaxTV Layouts", "0.2.0", "Split-screen layouts", {"layout.apply_preset"}},
+			ModuleWsInfo{"layout",
+				     "NaxTV Layouts",
+				     "0.2.0",
+				     "Split-screen layouts",
+				     {"layout.apply_preset"}},
 		};
 	});
 
@@ -69,8 +73,8 @@ TEST_CASE("WsRouter registers, dispatches, rejects duplicates, and unregisters r
 	// Reject empty and duplicate routes
 	CHECK_FALSE(router.register_route("", [](const nlohmann::json &) { return nlohmann::json::object(); }));
 	CHECK_FALSE(router.register_route("gc.ping", [](const nlohmann::json &) { return nlohmann::json::object(); }));
-	CHECK_FALSE(
-		router.register_route("system.get_info", [](const nlohmann::json &) { return nlohmann::json::object(); }));
+	CHECK_FALSE(router.register_route("system.get_info",
+					  [](const nlohmann::json &) { return nlohmann::json::object(); }));
 
 	const auto routes = router.list_routes();
 	CHECK(std::find(routes.begin(), routes.end(), "system.get_info") != routes.end());
